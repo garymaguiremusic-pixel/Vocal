@@ -23,6 +23,31 @@ and an instrument has no audio input. See [docs/PLAN.md](docs/PLAN.md) §1.
 - The editor window is freely resizable (800×500 up to 3840×2160), and its
   size is saved with the project.
 
+### Workflow (both modes unless noted)
+| Control | What it does |
+|---|---|
+| Undo / Redo (ARA) | Step back or forward through edits: knob moves, gain drawing, event bypasses and amounts, spectral selections. The tooltip names the step. Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y |
+| History (ARA) | A list of every step; click one to jump straight to it ("Start" = before the first edit) |
+| A / B | Two complete sets of knob settings. Clicking the other letter switches to it; the first switch copies the current settings so you start from a match |
+| A>B / B>A | Copies the active set over the other one |
+| Delta | Hear only what is being removed. In ARA mode this is the original take minus the cleaned take, with the leveler and output gain divided back out, so you hear the breaths, clicks, sibilance and room that were taken out, not the level riding. A 10 ms crossfade switches it in and out without a click. The header shows **DELTA: REMOVED ONLY** while it is on |
+
+- **Undo details:**
+  - One drag, or a run of mouse-wheel notches on the same control less than
+    1 s apart, is one undo step.
+  - An edit that ends where it started is dropped.
+  - The history keeps the last 200 steps for the whole project, across
+    takes. Undoing a step applies to every take it touched (a knob move with
+    several regions selected).
+  - Deleting a take removes its steps.
+  - The history lasts for the session. It is not saved in the project. The
+    edits themselves are.
+- **A/B:** knobs only. Gain drawing, event edits and spectral edits stay as
+  they are. In ARA mode, switching applies the settings to the selected
+  takes, and the switch is one undo step. Both sets are saved with the
+  plug-in state.
+- **Keys** (when the plug-in window has focus): G gain lane, S spectral lane, F fit.
+
 ### Take view (ARA mode)
 - **Event strip** (top rows: breath, sibilance, plosive, click). Solid
   markers are processed; outlined ones are left alone (hatched = bypassed).
@@ -81,7 +106,7 @@ the knobs above apply, plus:
 |---|---|
 | Sidechain (button) | The rider's target becomes the loudness of the sidechain input (a backing mix), so the vocal sits at a fixed level relative to the music |
 | SC Offset | Vocal level relative to the sidechain, −12 to +12 dB. Real-time mode only |
-| Delta (button) | Hear only what clean-up and restoration remove |
+| Delta (button) | Hear only what clean-up and restoration remove (the dry signal, delayed to match, minus the cleaned signal before the rider) |
 
 - **Latency:** one fixed latency, reported to the host: 39.3 ms at every
   sample rate (an 18 ms de-click look-ahead plus one ~21 ms STFT frame).

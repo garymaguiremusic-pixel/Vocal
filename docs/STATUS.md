@@ -421,3 +421,56 @@ See [PLAN.md](PLAN.md).
     44.1, 48 and 96 kHz with blocks of 64–1024 samples.
   - ARA SDK test host: rc 0.
   - Editor snapshots at 1200×720 and 800×500 in both modes checked by eye.
+
+## M8: Workflow (undo history, A/B, delta listen, UI polish)
+
+**Built**
+- **Core (JUCE-free, tested):**
+  - `vc::EditHistory`: whole-document before/after snapshots per take.
+    - Merges a gesture (same key, < 1 s apart) into one step.
+    - Drops no-op edits and steps that return to where they started.
+    - Redo branch, jump to any step, 200-step limit, forget a deleted take.
+  - `vc::ABCompare`: two named sets of knob values. The first switch copies
+    the current set. Copy active → other.
+  - `vc::render::LinearGain` (shared by `applyGainCurve`) and `renderDelta`:
+    delta = original − processed ÷ applied gain, so leveling is not heard.
+- **ARA:**
+  - `DocumentController::applyEdit / undo / redo / jumpTo`. All edits go
+    through it: knob sync from the timer, gain drawing, event edits,
+    spectral edits. Each step has a readable label ("Draw gain",
+    "Breath Gain -12 dB", "Edit breath at 1.32 s").
+  - The history revision is polled by each plug-in instance, so undo
+    updates the knobs. This replaced a ChangeBroadcaster, which asserted
+    when the ARA test host bound the instance off the message thread.
+  - Delta in the playback renderer, with a per-sample 10 ms ramp. Folded
+    extra channels get it too.
+- **Plug-in:** A/B saved in the plug-in state (an "AB" child of the
+  versioned state).
+- **Editor:**
+  - Toolbar: Undo, Redo, History menu (ARA), A, B, A>B (both modes),
+    Delta (both modes).
+  - Tooltips name the next undo/redo step.
+  - A "DELTA: REMOVED ONLY" badge in the header.
+  - Shortcuts: Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, G, S, F.
+  - The spectral tools move to a second toolbar row below 1080 px wide, so
+    nothing is squeezed at 800×500.
+- **Snapshot tool:** `realtime delta` option. CI renders it.
+
+**Tested** (71 test cases: 5 new)
+- **History:**
+  - Undo/redo round trips.
+  - Wheel notches merge into one step; a new key or a pause starts a new one.
+  - Returning to the start drops the step.
+  - Multi-take steps, jump to any position, forget a take, the 200-step
+    limit.
+- **A/B:** first switch copies, values persist per slot, unknown IDs keep
+  their value, copy to other.
+- **Delta:** with only the leveler active, delta is silent (< −100 dB) even
+  with a large gain curve. With breath reduction on, it carries the breath (within 0.5 dB) and stays silent over the vowels.
+- **Plug-in checks:**
+  - pluginval strictness 10: pass.
+  - ARA SDK test host: rc 0, only the known Models.cpp:70 assertions.
+  - Snapshots checked by eye: ARA gain and spectral lanes at 800×500 and
+    1200×720, real-time with and without delta.
+- **Not tested by automation:** clicking through undo in a real host. The
+  ARA test host does not edit.
