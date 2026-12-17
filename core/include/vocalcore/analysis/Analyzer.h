@@ -12,6 +12,9 @@ struct Hooks
 {
     std::function<void (float)> progress;
     std::function<bool()> shouldCancel;
+    /** Threads computeFrames may use (0 = automatic: half the cores, at most
+        4). Progress and cancel are only ever called from the calling thread. */
+    int maxThreads = 0;
 
     bool cancelled() const { return shouldCancel && shouldCancel(); }
     void report (float p) const { if (progress) progress (p); }

@@ -1,3 +1,6 @@
+#include <limits>
+#include <atomic>
+#include <thread>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -207,4 +210,49 @@ TEST_CASE ("spanLoudness excludes detected events")
     // Word with the "s": loudness with the sibilant excluded differs from raw.
     const auto s = std::int64_t (0.82 * take.sr), e = std::int64_t (1.45 * take.sr);
     CHECK (analysis::spanLoudness (r, s, e, true) != analysis::spanLoudness (r, s, e, false));
+}
+
+TEST_CASE ("Frame features are identical for any thread count, and cancel from the calling thread")
+{
+    // Long enough (40 s) to be split over several threads.
+    testsig::ReferenceTake take (48000.0);
+    std::vector<float> mono;
+    while (mono.size() < std::size_t (40 * 48000)) mono.insert (mono.end(), take.audio.begin(), take.audio.end());
+
+    vc::analysis::Hooks one;   one.maxThreads = 1;
+    vc::analysis::Hooks three; three.maxThreads = 3;
+    const auto a = vc::analysis::computeFrames (mono, 48000.0, one);
+    const auto b = vc::analysis::computeFrames (mono, 48000.0, three);
+    REQUIRE (a.rmsDb.size() == b.rmsDb.size());
+    CHECK (a.rmsDb == b.rmsDb);
+    CHECK (a.hfRatio == b.hfRatio);
+    CHECK (a.lfRatio == b.lfRatio);
+    CHECK (a.flatness == b.flatness);
+    CHECK (a.periodicity == b.periodicity);
+
+    // Cancelling stops every thread and returns an empty track. The cancel
+    // callback is only called from this thread.
+    const auto caller = std::this_thread::get_id();
+    std::atomic<int> calls { 0 };
+    bool otherThread = false;
+    vc::analysis::Hooks cancel;
+    cancel.maxThreads = 3;
+    cancel.shouldCancel = [&] { otherThread |= std::this_thread::get_id() != caller; return ++calls > 3; };
+    const auto c = vc::analysis::computeFrames (mono, 48000.0, cancel);
+    CHECK (c.rmsDb.empty());
+    CHECK_FALSE (otherThread);
+}
+
+TEST_CASE ("AudioBuffer::sanitize replaces NaN and Inf, and analysis of the result is finite")
+{
+    testsig::ReferenceTake take (48000.0);
+    vc::AudioBuffer audio (1, take.audio.size(), 48000.0);
+    audio.channels[0] = take.audio;
+    for (std::size_t i = 50000; i < 50100; ++i)
+        audio.channels[0][i] = (i & 1) ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity();
+    CHECK (audio.sanitize() == 100);
+    CHECK (audio.sanitize() == 0);
+    const auto r = vc::analysis::analyze (audio.mixToMono(), 48000.0);
+    CHECK (std::isfinite (r.integratedLufs));
+    for (float v : r.frames.rmsDb) REQUIRE (std::isfinite (v));
 }

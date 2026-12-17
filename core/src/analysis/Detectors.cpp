@@ -291,7 +291,7 @@ AnalysisResult analyze (std::span<const float> mono, double sampleRate, const An
 
     auto stage = [&] (float from, float to)
     {
-        return Hooks { [&hooks, from, to] (float p) { hooks.report (from + (to - from) * p); }, hooks.shouldCancel };
+        return Hooks { [&hooks, from, to] (float p) { hooks.report (from + (to - from) * p); }, hooks.shouldCancel, hooks.maxThreads };
     };
 
     r.frames = computeFrames (mono, sampleRate, stage (0.0f, 0.6f));
