@@ -108,8 +108,8 @@ the knobs above apply, plus:
 | SC Offset | Vocal level relative to the sidechain, −12 to +12 dB. Real-time mode only |
 | Delta (button) | Hear only what clean-up and restoration remove (the dry signal, delayed to match, minus the cleaned signal before the rider) |
 
-- **Latency:** one fixed latency, reported to the host: 39.3 ms at every
-  sample rate (an 18 ms de-click look-ahead plus one ~21 ms STFT frame).
+- **Latency:** one fixed latency, reported to the host: 39.3 ms at 48, 96
+  and 192 kHz, 41.2 ms at 44.1 kHz (an 18 ms de-click look-ahead plus one ~21 ms STFT frame).
   ARA mode reports 0 because playback is rendered ahead. Host bypass keeps
   the same delay, so the track stays in time.
 - **Chain:**
@@ -126,8 +126,12 @@ the knobs above apply, plus:
 - **Display:** the last 8 s of input and output loudness, the target, rider
   gain and detected events. Next to them: meters, the room, noise floor,
   clicks repaired and the latency.
-- **CPU:** about 3 % of one core at 48 kHz stereo and 6 % at 96 kHz
-  (Release, Linux, x86-64). This is the same with restoration on.
+- **CPU:** about 3 % of one core at 48 kHz stereo and 6–8 % at 96 kHz
+  (Release, Linux, x86-64). This is the same with restoration on. The
+  **CPU** readout shows the plug-in's own load (time per block over the
+  block's duration) and the peak of the last 2 s.
+- **Bad input:** NaN or infinite samples from upstream are treated as
+  silence, so they never get stuck in the processing.
 
 ## Building on Windows
 
@@ -190,11 +194,30 @@ plugin/   JUCE VST3/ARA plug-in: document controller, renderers, editor UI
 docs/     plan and status
 ```
 
+## Performance and reliability
+- **ARA analysis:** about 1 s per minute of 48 kHz audio (frame features
+  use up to 4 threads, with identical results on any machine). Rendering
+  takes 0.05 s per minute, or 0.8 s with de-reverb/isolation on. Hover the
+  status line to see the times for the shown take.
+- **Benchmark:** `vocal_bench [seconds]` (built with `-DVOCAL_BUILD_DEV_TOOLS=ON`
+  or `-DVOCAL_BUILD_BENCH=ON`) times every stage and the real-time chain.
+  CI uploads its output as `benchmark`.
+- **Saved state is never trusted:** ARA archives and plug-in state are
+  checked and clamped on load. NaN, out-of-range values, damaged bytes and
+  oversized lengths are rejected or fixed, never passed to the DSP. Files
+  from a newer format version are refused, not guessed at.
+- **Format compatibility:** `core/tests/golden/` holds state saved by
+  format v1. Every build must load it to the same values.
+- **Host testing:** see [docs/HOST_TESTING.md](docs/HOST_TESTING.md).
+
 ## Known limitations
 - Real-time mode decides breaths and sibilants from about 21 ms of signal,
   not the whole take. Breath reduction starts about 40 ms into a breath, and
   unvoiced consonants are left alone. ARA mode is more precise.
 - ARA playback does not resample. Takes must match the project sample rate.
   A region whose rate differs outputs silence and reports failure to the host.
-- The ARA archive and plug-in state use format version 1. It may change until
-  1.0 ships. After that, every change gets a migration step and a test.
+- The ARA archive and plug-in state use format version 1, frozen by golden
+  files. Any change bumps the version and adds a migration step and a new
+  golden file.
+- Not yet loaded by hand in a real DAW; see docs/HOST_TESTING.md.
+- The undo history is not saved with the project (the edits are).

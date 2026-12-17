@@ -474,3 +474,84 @@ See [PLAN.md](PLAN.md).
     1200×720, real-time with and without delta.
 - **Not tested by automation:** clicking through undo in a real host. The
   ARA test host does not edit.
+
+**Fix after M8:** MSVC failed to compile the inherited `DocumentController`
+constructor (incomplete `juce::Timer::TimerThread`). It is now defined out of
+line. CI run 50079100301: all jobs green.
+
+## M9: Hardening
+
+**Built**
+- **Performance:**
+  - `vocal_bench` times each analysis stage, rendering, the display
+    spectrogram and the real-time chain (3 rates × 3 block sizes).
+  - Profiling showed frame features take about 80 % of analysis time.
+    - Frames are now split over up to 4 threads. Each thread has its own
+      FFT scratch, chunks have even sizes, and progress and cancel run
+      only on the calling thread.
+    - Pitch autocorrelation does two hops per complex FFT.
+  - Result: analysis per minute at 48 kHz went from 1.55 s to about 0.95 s,
+    and from 4.2 s to 2.3 s at 96 kHz (4-core container; timings are
+    noisy). Results do not depend on the thread count (tested).
+- **CPU and latency reporting:**
+  - CPU readout (load plus 2 s peak) in the real-time view, measured
+    lock-free in `processBlock`.
+  - ARA status tooltip: take length and rate, load + analysis time, last
+    render time, latency 0.
+  - The editor never had a `TooltipWindow`, so no tooltip had ever shown.
+    Added.
+- **Robustness:**
+  - The real-time chain treats NaN/Inf input as silence. Before this, one
+    NaN block silenced the plug-in for good (found by a new test).
+  - ARA source audio is cleaned the same way before analysis.
+  - `EditDocument` loading:
+    - Lengths are checked against the bytes left before allocating; a
+      corrupt count used to be able to request 256 MB.
+    - Every value is clamped to the control range; NaN falls back to the
+      default.
+    - Invalid spectral grids and spans are dropped.
+  - Plug-in state loading only accepts what it knows: ASCII XML, known
+    PARAM ids with finite values clamped to range, A/B values the same, and
+    the editor size clamped to 800×500–3840×2160. Before this, a NaN value
+    reached the parameter (found by a new test).
+- **Test infrastructure:**
+  - **Real gap found:** `enable_testing()` was only in `core/`, so the CI
+    "Unit tests" step ran **0 tests** on every earlier push. The core tests
+    had only ever been run on Linux. Fixed, and CI now fails if no tests
+    are found.
+  - New `VocalPluginTests` (Catch2, the real processor) is registered with
+    ctest.
+  - CI runs the benchmark and uploads it.
+- **Docs:** docs/HOST_TESTING.md lists the automated checks and a manual
+  checklist for Studio One, Cubase, REAPER and Cakewalk, plus non-ARA
+  hosts.
+
+**Tested**
+- **Core:** 81 test cases, all pass. 10 are new:
+  - golden v1 edit document and archive
+  - documents from M3/M5 builds, and a newer unknown section
+  - clamping
+  - the corrupt length
+  - 3000-case archive fuzz
+  - thread-count determinism and cancel
+  - NaN/Inf real-time recovery
+  - `AudioBuffer::sanitize`
+- **Plug-in:** 6 test cases (11,758 assertions), all pass:
+  - state round trip with A/B
+  - M6-era state
+  - garbage, truncated, future-version and bit-flipped state (300 cases)
+  - NaN and huge values
+  - latency at 44.1/48/88.2/96/192 kHz
+  - bypass delay equal to the latency
+  - blocks of 0, 1, 7, 33, 4096 and 8192 samples
+  - NaN mid-stream
+  - re-prepare at 96 kHz
+  - CPU meter
+- **Sanitizers:** the core suite passes under AddressSanitizer and
+  UndefinedBehaviorSanitizer (Linux, local).
+- **pluginval** strictness 10: pass. **ARA SDK test host:** rc 0, with only
+  the known Models.cpp:70 assertions.
+- **Remaining Debug-only noise:** deliberately damaged XML still triggers
+  two JUCE parser assertions inside `parseXML`. The outcome is safe.
+- **Not done:** loading by hand in real DAWs (no Windows desktop or DAW
+  licences here). The checklist is ready.
