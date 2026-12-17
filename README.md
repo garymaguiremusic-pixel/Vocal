@@ -59,7 +59,7 @@ modules don't catch.
 | Knob | What it does |
 |---|---|
 | Breath | Gain applied to detected breaths (dB), with 15 ms fades inside the breath |
-| Sibilance | Gain on the band above 4 kHz during sibilants (split-band, zero-phase) |
+| Sibilance | Gain on the band above 4 kHz during sibilants (ARA: split-band, zero-phase. Real-time: per STFT frame, crossover over one octave) |
 | Plosive | High-pass on the pop only: cutoff 60–180 Hz, zero-phase, faded in and out |
 | Word Click / Gap Click | Sensitivity for mouth clicks inside words / between phrases. 0 % repairs none. Repair is by linear-prediction interpolation |
 
@@ -72,6 +72,37 @@ modules don't catch.
 Both default to 0 %, which leaves the audio untouched. They are classical
 DSP: no trained model, nothing to license. A learned mask can be added
 behind the same interface later (see docs/PLAN.md §4).
+
+### Real-time mode (insert)
+When the host does not use ARA, the plug-in runs as a streaming insert. All
+the knobs above apply, plus:
+
+| Control | What it does |
+|---|---|
+| Sidechain (button) | The rider's target becomes the loudness of the sidechain input (a backing mix), so the vocal sits at a fixed level relative to the music |
+| SC Offset | Vocal level relative to the sidechain, −12 to +12 dB. Real-time mode only |
+| Delta (button) | Hear only what clean-up and restoration remove |
+
+- **Latency:** one fixed latency, reported to the host: 39.3 ms at every
+  sample rate (an 18 ms de-click look-ahead plus one ~21 ms STFT frame).
+  ARA mode reports 0 because playback is rendered ahead. Host bypass keeps
+  the same delay, so the track stays in time.
+- **Chain:**
+  - **De-click:** linear-prediction repair, 18 ms look-ahead.
+  - **STFT stage:** de-reverb, isolation, de-esser and breath gains, per bin
+    and per frame.
+  - **Plosive:** a high-pass on the detected pop only.
+  - **Rider:** levels the voice. It never boosts gaps.
+  - **Output gain.**
+- **Look-ahead:** the detectors and the rider read the signal one full STFT
+  frame ahead of the output, so their gain moves start before the event.
+- **Room:** the room's reverb time is learned while playing ("learning..."
+  until the first clean decay).
+- **Display:** the last 8 s of input and output loudness, the target, rider
+  gain and detected events. Next to them: meters, the room, noise floor,
+  clicks repaired and the latency.
+- **CPU:** about 3 % of one core at 48 kHz stereo and 6 % at 96 kHz
+  (Release, Linux, x86-64). This is the same with restoration on.
 
 ## Building on Windows
 
@@ -135,6 +166,9 @@ docs/     plan and status
 ```
 
 ## Known limitations
+- Real-time mode decides breaths and sibilants from about 21 ms of signal,
+  not the whole take. Breath reduction starts about 40 ms into a breath, and
+  unvoiced consonants are left alone. ARA mode is more precise.
 - ARA playback does not resample. Takes must match the project sample rate.
   A region whose rate differs outputs silence and reports failure to the host.
 - The ARA archive and plug-in state use format version 1. It may change until

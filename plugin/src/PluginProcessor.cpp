@@ -17,7 +17,10 @@ VocalAudioProcessor::VocalAudioProcessor()
                           ),
       parameters (*this, nullptr, "VocalParams", params::createLayout())
 {
-    outputGainDb = parameters.getRawParameterValue (params::outputGain.id);
+    for (std::size_t i = 0; i < params::all.size(); ++i)
+        paramValues[i] = parameters.getRawParameterValue (params::all[i]->id);
+    deltaValue = parameters.getRawParameterValue (params::deltaListen);
+    sidechainValue = parameters.getRawParameterValue (params::sidechainOn);
     startTimerHz (15);   // syncs knobs <-> the current take's edit document in ARA mode
 }
 
@@ -29,9 +32,17 @@ VocalAudioProcessor::~VocalAudioProcessor()
 }
 
 //==============================================================================
+float VocalAudioProcessor::value (const params::Spec& s) const noexcept
+{
+    for (std::size_t i = 0; i < params::all.size(); ++i)
+        if (params::all[i] == &s) return paramValues[i]->load (std::memory_order_relaxed);
+    return s.def;
+}
+
 void VocalAudioProcessor::didBindToARA() noexcept
 {
     AudioProcessorARAExtension::didBindToARA();
+    updateLatency();   // ARA playback is rendered ahead: no latency
     if (auto* view = getEditorView())
         view->addListener (this);
 }
@@ -84,21 +95,33 @@ void VocalAudioProcessor::editCurrent (const std::function<void (vc::EditDocumen
 //==============================================================================
 vc::LevelerSettings VocalAudioProcessor::levelerFromParams() const
 {
-    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    auto v = [this] (const params::Spec& s) { return value (s); };
     return { v (params::target), v (params::range), v (params::speed), v (params::preserve), true };
 }
 
 vc::CleanupSettings VocalAudioProcessor::cleanupFromParams() const
 {
-    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    auto v = [this] (const params::Spec& s) { return value (s); };
     return { v (params::breathGain), v (params::sibilanceGain), v (params::plosiveAmount),
              v (params::clickInWords), v (params::clickBetween), v (params::outputGain) };
 }
 
 vc::RestoreSettings VocalAudioProcessor::restoreFromParams() const
 {
-    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    auto v = [this] (const params::Spec& s) { return value (s); };
     return { v (params::dereverb), v (params::isolation) };
+}
+
+vc::rt::Settings VocalAudioProcessor::realtimeFromParams() const noexcept
+{
+    vc::rt::Settings s;
+    s.leveler = levelerFromParams();
+    s.cleanup = cleanupFromParams();
+    s.restore = restoreFromParams();
+    s.useSidechain = sidechainValue->load (std::memory_order_relaxed) > 0.5f;
+    s.sidechainOffsetDb = value (params::scOffset);
+    s.delta = deltaValue->load (std::memory_order_relaxed) > 0.5f;
+    return s;
 }
 
 void VocalAudioProcessor::loadParamsFrom (const vc::EditDocument& doc)
@@ -163,8 +186,30 @@ void VocalAudioProcessor::timerCallback()
 void VocalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     prepareToPlayForARA (sampleRate, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
-    outputGain.reset (sampleRate, 0.02);
-    outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (outputGainDb->load()));
+
+    const int channels = std::max ({ 1, getMainBusNumInputChannels(), getMainBusNumOutputChannels() });
+    realtime.prepare (sampleRate, samplesPerBlock, channels);
+    realtime.setSettings (realtimeFromParams());
+    realtime.reset();
+    bypassDelay.setSize (channels, std::max (1, realtime.latencySamples()));
+    bypassDelay.clear();
+    bypassPos = 0;
+    updateLatency();
+}
+
+void VocalAudioProcessor::updateLatency()
+{
+    setLatencySamples (isBoundToARA() ? 0 : realtime.latencySamples());
+}
+
+bool VocalAudioProcessor::hasSidechainInput() const
+{
+   #if VOCAL_WITH_SIDECHAIN
+    if (getBusCount (true) > 1)
+        if (auto* bus = getBus (true, 1))
+            return bus->isEnabled() && bus->getNumberOfChannels() > 0;
+   #endif
+    return false;
 }
 
 void VocalAudioProcessor::releaseResources()
@@ -200,24 +245,48 @@ void VocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (processBlockForARA (main, isRealtime(), getPlayHead()))
         return;
 
-    processRealtime (main);
+    processRealtime (buffer);
 }
 
-void VocalAudioProcessor::processRealtime (juce::AudioBuffer<float>& main)
+void VocalAudioProcessor::processRealtime (juce::AudioBuffer<float>& buffer)
 {
-    // M1: pass-through with output gain. The rider and clean-up chain arrive in M7.
-    outputGain.setTargetValue (juce::Decibels::decibelsToGain (outputGainDb->load()));
+    auto main = getBusBuffer (buffer, false, 0);
+    realtime.setSettings (realtimeFromParams());
 
-    if (! outputGain.isSmoothing())
+   #if VOCAL_WITH_SIDECHAIN
+    if (hasSidechainInput())
     {
-        main.applyGain (outputGain.getTargetValue());
+        // A view into buffer (built in place: copy-assigning an AudioBuffer would allocate).
+        const auto side = getBusBuffer (buffer, true, 1);
+        realtime.process (main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
+                          side.getArrayOfReadPointers(), side.getNumChannels());
         return;
     }
+   #endif
+    realtime.process (main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples());
+}
 
-    const auto n = main.getNumSamples();
-    const auto start = outputGain.getCurrentValue();
-    outputGain.skip (n);
-    main.applyGainRamp (0, n, start, outputGain.getCurrentValue());
+void VocalAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // Host bypass: pass the input through, delayed by the reported latency so
+    // the track stays in time when bypass is toggled.
+    auto main = getBusBuffer (buffer, false, 0);
+    const int delay = bypassDelay.getNumSamples();
+    if (getLatencySamples() == 0 || delay <= 1)
+        return;
+
+    const int channels = std::min (main.getNumChannels(), bypassDelay.getNumChannels());
+    for (int i = 0; i < main.getNumSamples(); ++i)
+    {
+        for (int c = 0; c < channels; ++c)
+        {
+            auto* d = bypassDelay.getWritePointer (c);
+            const float in = main.getSample (c, i);
+            main.setSample (c, i, d[bypassPos]);
+            d[bypassPos] = in;
+        }
+        bypassPos = (bypassPos + 1) % delay;
+    }
 }
 
 double VocalAudioProcessor::getTailLengthSeconds() const

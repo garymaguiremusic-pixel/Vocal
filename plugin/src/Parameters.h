@@ -20,23 +20,25 @@ inline constexpr Spec target        { "target",       "Target",            -40.0
 inline constexpr Spec range         { "range",        "Range",               0.0f, 24.0f,  12.0f, "dB", "Range" };
 inline constexpr Spec speed         { "speed",        "Speed",               0.0f,100.0f,  50.0f, "%", "Speed" };
 inline constexpr Spec preserve      { "preserve",     "Preserve Dynamics",   0.0f,100.0f,  30.0f, "%", "Preserve" };
+inline constexpr Spec scOffset      { "scOffset",     "Sidechain Offset",  -12.0f, 12.0f,   0.0f, "dB", "SC Offset" };
 // Clean-up
 inline constexpr Spec breathGain    { "breathGain",   "Breath Gain",       -40.0f,  0.0f, -10.0f, "dB", "Breath" };
 inline constexpr Spec sibilanceGain { "sibilanceGain","Sibilance Gain",    -24.0f,  0.0f,  -4.0f, "dB", "Sibilance" };
 inline constexpr Spec plosiveAmount { "plosive",      "Plosive Removal",     0.0f,100.0f,  80.0f, "%", "Plosive" };
 inline constexpr Spec clickInWords  { "clickWords",   "De-click (Words)",    0.0f,100.0f,  40.0f, "%", "Word Click" };
 inline constexpr Spec clickBetween  { "clickGaps",    "De-click (Gaps)",     0.0f,100.0f,  70.0f, "%", "Gap Click" };
-// Output
+// Restore
 inline constexpr Spec dereverb      { "dereverb",     "De-reverb",           0.0f,100.0f,   0.0f, "%", "De-reverb" };
 inline constexpr Spec isolation     { "isolation",    "Isolation",           0.0f,100.0f,   0.0f, "%", "Isolate" };
 
+// Output
 inline constexpr Spec outputGain    { "output",       "Output",            -24.0f, 24.0f,   0.0f, "dB", "Output" };
 
 inline constexpr const char* deltaListen = "delta";
 inline constexpr const char* sidechainOn = "sidechain";
 
-inline constexpr std::array<const Spec*, 12> all {
-    &target, &range, &speed, &preserve,
+inline constexpr std::array<const Spec*, 13> all {
+    &target, &range, &speed, &preserve, &scOffset,
     &breathGain, &sibilanceGain, &plosiveAmount, &clickInWords, &clickBetween,
     &dereverb, &isolation,
     &outputGain };
@@ -62,6 +64,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     }
 
     layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { deltaListen, version }, "Delta Listen", false));
+    // Real-time mode: the rider's target follows the sidechain (backing mix) + SC Offset.
     layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { sidechainOn, version }, "Sidechain", false));
     return layout;
 }

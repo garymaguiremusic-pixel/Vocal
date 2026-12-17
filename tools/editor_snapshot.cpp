@@ -1,6 +1,6 @@
 // Development tool: renders the plug-in editor with a synthetic analysed take
 // and writes a PNG, so UI changes can be reviewed without a DAW.
-//   editor_snapshot <out.png> [width height] [spectral [after]]
+//   editor_snapshot <out.png> [width height] [spectral [after] | realtime]
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
@@ -17,6 +17,63 @@ int main (int argc, char* argv[])
     const int w = argc > 3 ? std::atoi (argv[2]) : 1200, h = argc > 3 ? std::atoi (argv[3]) : 720;
 
     const bool spectral = argc > 4 && juce::String (argv[4]) == "spectral";
+    const bool realtimeMode = argc > 4 && juce::String (argv[4]) == "realtime";
+
+    if (realtimeMode)
+    {
+        // Real-time mode: run the processor as an insert on eight seconds of
+        // phrases at uneven levels (with breaths and "s" sounds) over a
+        // backing mix on the sidechain that gets louder halfway.
+        const double sr = 48000.0;
+        const auto n = (size_t) (8.0 * sr);
+        std::vector<float> voice (n, 0.0f), music (n, 0.0f);
+        testsig::addFloor (voice, -64.0f);
+        const float levels[] = { -14.0f, -22.0f, -16.0f, -26.0f, -15.0f };
+        for (int k = 0; k < 5; ++k)
+        {
+            const double t0 = 0.3 + 1.55 * k;
+            testsig::addNoise (voice, sr, t0, 0.25, 300, 3500, -40.0f, 20 + (unsigned) k);              // breath
+            testsig::addVowel (voice, sr, t0 + 0.3, 0.8, 190.0 + 12.0 * k, levels[k], k + 1);
+            testsig::addNoise (voice, sr, t0 + 1.1, 0.12, 5000, 11000, levels[k] - 8.0f, 40 + (unsigned) k);   // "s"
+        }
+        testsig::addNoise (music, sr, 0.0, 4.0, 60, 9000, -30.0f, 5);
+        testsig::addNoise (music, sr, 3.5, 4.5, 60, 9000, -25.0f, 6);
+
+        vocal::VocalAudioProcessor processor;
+        processor.enableAllBuses();
+        processor.parameters.getParameter (vocal::params::sidechainOn)->setValueNotifyingHost (1.0f);
+        auto* offset = processor.parameters.getParameter (vocal::params::scOffset.id);
+        offset->setValueNotifyingHost (offset->convertTo0to1 (4.0f));
+        auto* iso = processor.parameters.getParameter (vocal::params::isolation.id);
+        iso->setValueNotifyingHost (iso->convertTo0to1 (40.0f));
+        processor.prepareToPlay (sr, 512);
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+        auto* ed = dynamic_cast<vocal::VocalAudioProcessorEditor*> (editor.get());
+        ed->setSize (w, h);
+        ed->refreshMode();
+        ed->resized();
+
+        juce::AudioBuffer<float> buffer (processor.getTotalNumInputChannels(), 512);
+        juce::MidiBuffer midi;
+        size_t sinceFrame = 0;
+        for (size_t pos = 0; pos + 512 <= n; pos += 512)
+        {
+            buffer.clear();
+            for (int c = 0; c < 2; ++c) buffer.copyFrom (c, 0, voice.data() + pos, 512);
+            for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.copyFrom (c, 0, music.data() + pos, 512);
+            processor.processBlock (buffer, midi);
+            if ((sinceFrame += 512) >= 1600) { sinceFrame -= 1600; ed->getRealtimeView().push (processor.getRealtimeMeters()); }
+        }
+
+        const auto image = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        juce::PNGImageFormat().writeImageToStream (image, stream);
+        std::printf ("wrote %s (%dx%d), latency %d samples\n", out.getFullPathName().toRawUTF8(), image.getWidth(), image.getHeight(),
+                     processor.getLatencySamples());
+        return 0;
+    }
 
     testsig::ReferenceTake take;
     if (spectral)

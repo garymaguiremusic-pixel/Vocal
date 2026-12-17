@@ -323,3 +323,101 @@ See [PLAN.md](PLAN.md).
 - **Speed:** a 61 s stereo take renders in 0.91 s with restoration and
   0.06 s without. Analysis takes 1.7 s, single-threaded, Release build.
 - pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.
+
+## M7: Real-time mode (done)
+
+**Built**
+- **`core/rt/RealtimeChain`:** the whole chain as a streaming insert, with one
+  fixed latency of 18 ms de-click look-ahead plus one STFT frame (39.3 ms at
+  44.1, 48 and 96 kHz). Stages:
+  - **A. De-click:**
+    - **Residual:** an LPC residual of the mono mix, with coefficients from
+      the last 30 ms, updated every 10 ms.
+    - **Detection:** isolated residual peaks against their ±12 ms
+      neighbourhood, the same rule as offline. The thresholds are the Word
+      Click and Gap Click sensitivities, chosen by live voice activity.
+    - **Repair:** linear-prediction interpolation on every channel, before
+      the audio leaves the look-ahead buffer.
+  - **B. STFT** (the M6 grid, 1024/256 at 48 kHz):
+    - **Detectors** read each frame's level, high-band ratio and
+      periodicity:
+      - Periodicity is a zero-padded autocorrelation corrected by the
+        window's own (Boersma).
+      - The online noise floor is a 5 s minimum that rises at most 2 dB/s
+        and ignores digital silence and the empty pipeline.
+      - The typical voiced level is the mean of the first 0.2 s of voiced
+        frames, then an asymmetric tracker.
+    - **Gains per bin:** de-reverb and isolation gains, the sibilance gain
+      above the crossover and the breath gain. Each event is decided from
+      the frame it applies to, so the gains line up with it and crossfade
+      through the overlap-add.
+    - **Room:** an online RT60 tracker (the same rules as the offline
+      estimate, median of the last 15 decays) retunes de-reverb as it
+      learns the room.
+  - **C. Plosive:** a 4th-order high-pass faded in on detected pops. The pops
+    are found from 1 ms low-frequency blocks of stage A's output, a full
+    frame ahead of C.
+  - **Rider:** K-weighted voice level, measured only on clean voiced frames
+    (not breaths, sibilants or plosives). It follows the Leveler knobs: the
+    target, a ±range limit, smoothing set by Speed, and Preserve dynamics.
+    - **Gaps:** it is never boosted. Gain falls to ≤ 0 dB within ~30 ms.
+    - **Sidechain:** the target becomes the sidechain loudness + SC Offset.
+  - **Delta:** delayed dry minus cleaned signal, with a 10 ms crossfade on
+    toggle.
+  - **Meters:** lock-free atomics for the UI.
+- **Restoration refactor:** `restore::DspEstimator` is now public:
+  - `prepareStreaming()` sets it up without an analysis.
+  - `setAmounts()` and `setRt60()` change it live.
+  - The offline output is unchanged; all M6 tests pass as before.
+- **Allocation-free building blocks:** `dsp::lpcCoefficientsInto`, and
+  `cleanup::interpolateGap` with a `GapScratch`. The offline functions now
+  use them.
+- **Plug-in:**
+  - **Processing:** `processRealtime` runs the chain.
+  - **Latency:** `prepareToPlay` reports it, and binding to ARA resets it
+    to 0.
+  - **Host bypass:** delays the input by the same latency.
+  - **Sidechain:** the bus feeds the rider when it is enabled.
+  - **Parameter reads:** through cached atomics.
+  - **New parameter:** SC Offset (−12 to +12 dB, shown only in real-time
+    mode).
+  - **New editor view:** an 8 s loudness, target and rider-gain history,
+    event lanes, IN/OUT/VOICE/SC/RIDER meters, and room, noise-floor,
+    clicks, sidechain and latency readouts. Sidechain and Delta buttons.
+- **Snapshot tool:** `editor_snapshot <png> [w h] realtime` runs the
+  processor as an insert on 8 s of phrases with a backing mix, and renders
+  the view. CI produces it as well.
+
+**Tested** (66 test cases: 10 new, all real-time)
+- **Pure delay:** with neutral settings, the output is the input delayed by
+  the reported latency (within 1e-5) at 44.1, 48 and 96 kHz, in stereo.
+- **No heap calls:** a global operator new/delete counter records 0
+  allocations and frees in `process()`, `setSettings()` and `meters()`.
+  This holds at 3 rates, with restoration, sidechain and delta on, and with
+  settings changing every block.
+- **Block size:** 64, 512 and random 1–3000 sample blocks give bit-identical
+  output.
+- **Clean-up on the reference take** (at 3 rates):
+  - Breath −10 dB and sibilance −4 dB, the full settings.
+  - Plosive low end −12 to −19 dB.
+  - Vowels within 0.5 dB.
+  - Both test clicks repaired; re-analysis finds no strong clicks.
+- **Rider:** phrases 9.2 dB apart end 0.8 dB apart, both within 2 dB of the
+  target. Gaps come out lower than the input, never higher.
+- **Sidechain:** the backing mix rises 6 dB and the vocal follows by +5.1 dB.
+  The sidechain meter matches its loudness within 1.5 dB.
+- **Isolation 100 %:** gap noise −35 dB, voice within 1.5 dB.
+- **De-reverb 100 %** (room RT60 0.8 s):
+  - The online estimate settles at 0.80 s.
+  - Tails drop 9–11 dB once the room is learned.
+  - Phrase level is within 3 dB.
+- **Delta:** silent over untouched vowels (< −80 dB). It carries the
+  removed breath.
+- **Online RT60 tracker:** within 20 % for 0.4, 0.8 and 1.5 s decays.
+- **CPU** (Release, Linux): 2.8 % of one core at 48 kHz stereo, 6 % at
+  96 kHz.
+- **Plug-in checks:**
+  - pluginval at strictness 10: pass. This covers real-time processing at
+    44.1, 48 and 96 kHz with blocks of 64–1024 samples.
+  - ARA SDK test host: rc 0.
+  - Editor snapshots at 1200×720 and 800×500 in both modes checked by eye.

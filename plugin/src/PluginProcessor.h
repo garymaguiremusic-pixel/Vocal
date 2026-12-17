@@ -5,6 +5,8 @@
 #include "Parameters.h"
 #include "ara/Models.h"
 
+#include "vocalcore/rt/RealtimeChain.h"
+
 namespace vocal
 {
 class VocalAudioProcessor final : public juce::AudioProcessor,
@@ -21,7 +23,9 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
+    using AudioProcessor::processBlockBypassed;
 
     //==============================================================================
     juce::AudioProcessorEditor* createEditor() override;
@@ -47,6 +51,13 @@ public:
 
     /** True when the host uses this instance through ARA. */
     bool isARAMode() const noexcept { return isBoundToARA(); }
+
+    /** Real-time mode meters (any thread, lock-free). */
+    vc::rt::MeterValues getRealtimeMeters() const noexcept { return realtime.meters(); }
+    /** Latency reported to the host, in samples (0 in ARA mode). */
+    int getReportedLatency() const noexcept { return getLatencySamples(); }
+    /** True when the sidechain input is present and enabled. */
+    bool hasSidechainInput() const;
 
     /** Editor size, saved with the plug-in state. Message thread only. */
     int editorWidth = 1100, editorHeight = 680;
@@ -80,10 +91,20 @@ private:
     vc::CleanupSettings appliedCleanup;
     vc::RestoreSettings appliedRestore;
 
-    void processRealtime (juce::AudioBuffer<float>& main);
+    void processRealtime (juce::AudioBuffer<float>& buffer);
+    vc::rt::Settings realtimeFromParams() const noexcept;
+    void updateLatency();
 
-    std::atomic<float>* outputGainDb = nullptr;
-    juce::SmoothedValue<float> outputGain { 1.0f };
+    // Real-time mode (audio thread only after prepareToPlay)
+    vc::rt::Chain realtime;
+    juce::AudioBuffer<float> bypassDelay;   // keeps the latency when the host bypasses us
+    int bypassPos = 0;
+
+    // Cached parameter values (lock-free reads on the audio thread)
+    std::array<std::atomic<float>*, params::all.size()> paramValues {};
+    std::atomic<float>* deltaValue = nullptr;
+    std::atomic<float>* sidechainValue = nullptr;
+    float value (const params::Spec& s) const noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalAudioProcessor)
 };

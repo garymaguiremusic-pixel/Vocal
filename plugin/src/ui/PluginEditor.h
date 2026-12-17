@@ -5,6 +5,7 @@
 #include "../PluginProcessor.h"
 #include "LookAndFeel.h"
 #include "StepKnob.h"
+#include "RealtimeView.h"
 #include "TakeView.h"
 
 namespace vocal
@@ -29,7 +30,9 @@ public:
     KnobGroup (juce::String title, juce::AudioProcessorValueTreeState& state, std::initializer_list<const params::Spec*> specs);
     void paint (juce::Graphics&) override;
     void resized() override;
-    int numKnobs() const { return (int) knobs.size(); }
+    /** Knobs that are currently shown (some only apply to one mode). */
+    int numKnobs() const;
+    void setKnobVisible (int index, bool visible);
 private:
     juce::String title;
     std::vector<std::unique_ptr<ParamKnob>> knobs;
@@ -47,6 +50,7 @@ public:
     void resized() override;
 
     TakeView& getTakeView() noexcept { return takeView; }
+    RealtimeView& getRealtimeView() noexcept { return realtimeView; }
 
     /** Shows or hides the take editor for the current mode (ARA / real-time). */
     void refreshMode();
@@ -72,6 +76,10 @@ private:
     juce::TextButton attenuateButton { "Attenuate" }, interpolateButton { "Interpolate" }, afterButton { "After" };
     StepKnob reduceSlider;   // dB for new attenuate selections: 1 dB steps, wheel = 1 step
     juce::Label statusLabel;
+
+    RealtimeView realtimeView;
+    juce::TextButton sidechainButton { "Sidechain" }, deltaButton { "Delta" };
+    juce::AudioProcessorValueTreeState::ButtonAttachment sidechainAttachment, deltaAttachment;
 
     KnobGroup leveler, cleanup, restore, output;
     juce::Rectangle<int> headerArea, toolbarArea, viewArea;

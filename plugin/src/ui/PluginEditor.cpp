@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include <algorithm>
+
 namespace vocal
 {
 ParamKnob::ParamKnob (juce::AudioProcessorValueTreeState& state, const params::Spec& spec)
@@ -41,17 +43,32 @@ void KnobGroup::paint (juce::Graphics& g)
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
     g.setColour (colours::dimText);
     g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText (title.toUpperCase(), getLocalBounds().reduced (10, 6).removeFromTop (16), juce::Justification::left);
+    g.drawFittedText (title.toUpperCase(), getLocalBounds().reduced (10, 6).removeFromTop (16), juce::Justification::left, 1, 0.7f);
+}
+
+int KnobGroup::numKnobs() const
+{
+    return (int) std::count_if (knobs.begin(), knobs.end(), [] (const auto& k) { return k->isVisible(); });
+}
+
+void KnobGroup::setKnobVisible (int index, bool visible)
+{
+    if (index >= 0 && index < (int) knobs.size() && knobs[(std::size_t) index]->isVisible() != visible)
+    {
+        knobs[(std::size_t) index]->setVisible (visible);
+        resized();
+    }
 }
 
 void KnobGroup::resized()
 {
     auto r = getLocalBounds().reduced (8);
     r.removeFromTop (20);
-    if (knobs.empty()) return;
-    const int w = r.getWidth() / (int) knobs.size();
+    if (numKnobs() == 0) return;
+    const int w = r.getWidth() / numKnobs();
     for (auto& k : knobs)
-        k->setBounds (r.removeFromLeft (w).reduced (2, 0));
+        if (k->isVisible())
+            k->setBounds (r.removeFromLeft (w).reduced (2, 0));
 }
 
 //==============================================================================
@@ -60,7 +77,10 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
       AudioProcessorEditorARAExtension (&p),
       processor (p),
       takeView (p),
-      leveler ("Leveler", p.parameters, { &params::target, &params::range, &params::speed, &params::preserve }),
+      realtimeView (p),
+      sidechainAttachment (p.parameters, params::sidechainOn, sidechainButton),
+      deltaAttachment (p.parameters, params::deltaListen, deltaButton),
+      leveler ("Leveler", p.parameters, { &params::target, &params::range, &params::speed, &params::preserve, &params::scOffset }),
       cleanup ("Clean-up", p.parameters, { &params::breathGain, &params::sibilanceGain, &params::plosiveAmount,
                                            &params::clickInWords, &params::clickBetween }),
       restore ("Restore", p.parameters, { &params::dereverb, &params::isolation }),
@@ -69,6 +89,7 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     setLookAndFeel (&lookAndFeel);
 
     addAndMakeVisible (takeView);
+    addChildComponent (realtimeView);
     auto styleToggle = [this] (juce::TextButton& b, int group)
     {
         b.setClickingTogglesState (true);
@@ -84,6 +105,12 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     gainLaneButton.onClick = [this] { if (gainLaneButton.getToggleState()) selectLane (TakeView::Lane::Gain); };
     spectralLaneButton.onClick = [this] { if (spectralLaneButton.getToggleState()) selectLane (TakeView::Lane::Spectral); };
     gainLaneButton.setToggleState (true, juce::dontSendNotification);
+
+    // Real-time mode toggles (parameters: automatable, saved with the session).
+    styleToggle (sidechainButton, 0);
+    styleToggle (deltaButton, 0);
+    sidechainButton.setTooltip ("Sidechain: the rider levels the vocal against the backing mix on the sidechain input (+ SC Offset)");
+    deltaButton.setTooltip ("Delta: hear only what the clean-up and restoration remove");
 
     for (auto* b : { &drawButton, &lockButton, &resetButton, &brushButton, &lassoButton, &eraseButton })
         styleToggle (*b, 1001);
@@ -165,18 +192,12 @@ void VocalAudioProcessorEditor::paint (juce::Graphics& g)
     const bool ara = showsTakeView();
     g.setFont (juce::FontOptions (13.0f));
     g.setColour (ara ? colours::accent : colours::warning);
-    g.drawText (ara ? "ARA" : "REAL-TIME MODE", h.withTrimmedLeft (90), ara ? juce::Justification::centredLeft : juce::Justification::centred);
+    g.drawText (ara ? "ARA" : "REAL-TIME", h.withTrimmedLeft (90), juce::Justification::centredLeft);
     g.setColour (colours::dimText);
     g.drawText ("v" VOCAL_VERSION_STRING, h, juce::Justification::centredRight);
-
     if (! ara)
-    {
-        g.setColour (colours::panel);
-        g.fillRoundedRectangle (viewArea.toFloat(), 6.0f);
-        g.setColour (colours::dimText);
-        g.drawText ("Real-time mode: insert on a vocal track. Open the plug-in through ARA for the take editor.",
-                    viewArea, juce::Justification::centred);
-    }
+        g.drawText ("Insert mode. Open the plug-in through ARA for the take editor.",
+                    h.withTrimmedLeft (190).withTrimmedRight (70), juce::Justification::centredLeft);
 }
 
 void VocalAudioProcessorEditor::selectTool (TakeView::Tool t)
@@ -196,6 +217,11 @@ void VocalAudioProcessorEditor::selectLane (TakeView::Lane l)
 void VocalAudioProcessorEditor::layoutToolbar()
 {
     auto tb = toolbarArea;
+    {
+        auto rt = tb;
+        sidechainButton.setBounds (rt.removeFromLeft (88).reduced (2, 2));
+        deltaButton.setBounds (rt.removeFromLeft (64).reduced (2, 2));
+    }
     gainLaneButton.setBounds (tb.removeFromLeft (60).reduced (2, 2));
     spectralLaneButton.setBounds (tb.removeFromLeft (72).reduced (2, 2));
     tb.removeFromLeft (10);
@@ -235,6 +261,7 @@ void VocalAudioProcessorEditor::resized()
     layoutToolbar();
     statusLabel.setBounds (headerArea.reduced (14, 0).withTrimmedLeft (130).withTrimmedRight (70));
     takeView.setBounds (viewArea);
+    realtimeView.setBounds (viewArea);
 
     const int total = leveler.numKnobs() + cleanup.numKnobs() + restore.numKnobs() + output.numKnobs();
     const int unit = (knobs.getWidth() - 30) / total;
@@ -268,10 +295,14 @@ void VocalAudioProcessorEditor::refreshMode()
                                 (juce::Component*) &attenuateButton, (juce::Component*) &interpolateButton,
                                 (juce::Component*) &reduceSlider, (juce::Component*) &afterButton })
         c->setVisible (ara && spectral);
+    for (juce::Component* c : { (juce::Component*) &realtimeView, (juce::Component*) &sidechainButton, (juce::Component*) &deltaButton })
+        c->setVisible (! ara);
 
     if (ara != lastARAMode)
     {
         lastARAMode = ara;
+        leveler.setKnobVisible (4, ! ara);   // SC Offset only applies to the real-time rider
+        resized();
         repaint();
     }
 }
