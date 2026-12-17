@@ -1,0 +1,92 @@
+#include "vocalcore/EditDocument.h"
+#include "vocalcore/BinaryIO.h"
+
+namespace vc
+{
+namespace
+{
+    constexpr std::uint32_t kSectionLeveler = 1;
+    constexpr std::uint32_t kSectionCleanup = 2;
+    constexpr std::uint32_t kSectionEnd = 0xFFFFFFFF;
+
+    // Each section is tag | u32 byte length | body, so readers can skip
+    // sections they do not know (forward compatibility inside one version).
+    template <typename Fn>
+    void writeSection (BinaryWriter& w, std::uint32_t tag, Fn&& body)
+    {
+        BinaryWriter inner;
+        body (inner);
+        w.u32 (tag);
+        w.u32 (static_cast<std::uint32_t> (inner.bytes.size()));
+        w.raw (inner.bytes);
+    }
+}
+
+std::vector<std::uint8_t> EditDocument::serialize() const
+{
+    BinaryWriter w;
+    writeSection (w, kSectionLeveler, [this] (BinaryWriter& s)
+    {
+        s.f32 (leveler.targetLufs);
+        s.f32 (leveler.rangeDb);
+        s.f32 (leveler.speedPercent);
+        s.f32 (leveler.preservePercent);
+        s.boolean (leveler.enabled);
+    });
+    writeSection (w, kSectionCleanup, [this] (BinaryWriter& s)
+    {
+        s.f32 (cleanup.breathGainDb);
+        s.f32 (cleanup.sibilanceGainDb);
+        s.f32 (cleanup.plosivePercent);
+        s.f32 (cleanup.clickInWordsPercent);
+        s.f32 (cleanup.clickBetweenPercent);
+        s.f32 (cleanup.outputGainDb);
+    });
+    w.u32 (kSectionEnd);
+    return std::move (w.bytes);
+}
+
+std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint8_t> bytes)
+{
+    EditDocument doc;
+    BinaryReader r (bytes);
+
+    for (;;)
+    {
+        const auto tag = r.u32();
+        if (! r.ok()) return std::nullopt;
+        if (tag == kSectionEnd) break;
+
+        const auto len = r.u32();
+        const auto rest = r.rawRemaining();
+        if (! r.ok() || rest.size() < len) return std::nullopt;
+
+        BinaryReader s (rest.first (len));
+        switch (tag)
+        {
+            case kSectionLeveler:
+                doc.leveler.targetLufs = s.f32();
+                doc.leveler.rangeDb = s.f32();
+                doc.leveler.speedPercent = s.f32();
+                doc.leveler.preservePercent = s.f32();
+                doc.leveler.enabled = s.boolean();
+                break;
+            case kSectionCleanup:
+                doc.cleanup.breathGainDb = s.f32();
+                doc.cleanup.sibilanceGainDb = s.f32();
+                doc.cleanup.plosivePercent = s.f32();
+                doc.cleanup.clickInWordsPercent = s.f32();
+                doc.cleanup.clickBetweenPercent = s.f32();
+                doc.cleanup.outputGainDb = s.f32();
+                break;
+            default:
+                break; // unknown section: skip
+        }
+        if (! s.ok()) return std::nullopt;
+
+        // advance the outer reader past the section body
+        for (std::uint32_t i = 0; i < len; ++i) r.u8();
+    }
+    return doc;
+}
+} // namespace vc
