@@ -52,6 +52,8 @@ jobs:
           & $exe screenshots/spectral-after-1200x720.png 1200 720 spectral after
           & $exe screenshots/realtime-1200x720.png 1200 720 realtime
           & $exe screenshots/realtime-800x500.png 800 500 realtime
+          & $exe screenshots/realtime-delta-800x500.png 800 500 realtime delta
+          & $exe screenshots/spectral-800x500.png 800 500 spectral
 
       - name: Upload editor screenshots
         uses: actions/upload-artifact@v4

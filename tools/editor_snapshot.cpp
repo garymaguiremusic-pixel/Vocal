@@ -1,6 +1,6 @@
 // Development tool: renders the plug-in editor with a synthetic analysed take
 // and writes a PNG, so UI changes can be reviewed without a DAW.
-//   editor_snapshot <out.png> [width height] [spectral [after] | realtime]
+//   editor_snapshot <out.png> [width height] [spectral [after] | realtime [delta]]
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
@@ -46,6 +46,8 @@ int main (int argc, char* argv[])
         offset->setValueNotifyingHost (offset->convertTo0to1 (4.0f));
         auto* iso = processor.parameters.getParameter (vocal::params::isolation.id);
         iso->setValueNotifyingHost (iso->convertTo0to1 (40.0f));
+        if (argc > 5 && juce::String (argv[5]) == "delta")
+            processor.parameters.getParameter (vocal::params::deltaListen)->setValueNotifyingHost (1.0f);
         processor.prepareToPlay (sr, 512);
 
         std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());

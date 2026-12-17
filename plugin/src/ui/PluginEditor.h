@@ -48,6 +48,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     TakeView& getTakeView() noexcept { return takeView; }
     RealtimeView& getRealtimeView() noexcept { return realtimeView; }
@@ -79,11 +80,16 @@ private:
 
     RealtimeView realtimeView;
     juce::TextButton sidechainButton { "Sidechain" }, deltaButton { "Delta" };
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, historyButton { "History" };
+    juce::TextButton aButton { "A" }, bButton { "B" }, copyButton { "A>B" };
+    void showHistoryMenu();
+    void refreshWorkflowButtons();
     juce::AudioProcessorValueTreeState::ButtonAttachment sidechainAttachment, deltaAttachment;
 
     KnobGroup leveler, cleanup, restore, output;
     juce::Rectangle<int> headerArea, toolbarArea, viewArea;
     bool lastARAMode = false;
+    bool lastDelta = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalAudioProcessorEditor)
 };
