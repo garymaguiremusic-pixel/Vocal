@@ -1,0 +1,66 @@
+VOCAL - DAW SETUP GUIDE
+=======================
+
+Installed file:  C:\Program Files\Common Files\VST3\Vocal.vst3
+One file serves both modes:
+
+  ARA mode        Whole-take analysis, take editor (gain curve, events,
+                  spectral editor), undo history. No latency.
+  Real-time mode  Normal insert effect with rider, sidechain and meters.
+                  About 40 ms latency, compensated by the DAW.
+
+If Vocal does not appear, rescan plug-ins (steps below) and make sure the
+DAW scans the standard VST3 folder above.
+
+
+PRESONUS STUDIO ONE (5.0 or later, ARA)
+---------------------------------------
+Rescan:   Studio One > Options > Locations > VST Plug-ins > Reset Blacklist,
+          then restart.
+ARA:      Select an audio event, then Event menu > Vocal (or right-click the
+          event > Audio > Vocal). Double-click the event's extension to open
+          the editor.
+Insert:   Drag Vocal from the Browser (Effects) onto the track's insert slot.
+
+
+STEINBERG CUBASE PRO / ARTIST, NUENDO (12 or later, ARA)
+--------------------------------------------------------
+Rescan:   Studio > VST Plug-in Manager > Update Plug-in Information.
+ARA:      Select an audio event, then Audio > Extensions > Vocal. The editor
+          opens in the lower zone.
+Insert:   Track Inspector > Inserts > Vocal.
+
+
+COCKOS REAPER (6.0 or later, ARA)
+---------------------------------
+Rescan:   Options > Preferences > Plug-ins > VST > "Re-scan" (check that
+          C:\Program Files\Common Files\VST3 is in the path list).
+ARA:      Preferences > Plug-ins > ARA: enable ARA. Then select an item,
+          open Item FX (Shift+E) and add "VST3: Vocal". The editor opens
+          from the item FX window.
+Insert:   Track FX button > add "VST3: Vocal".
+          Sidechain: give the track 4 channels and route the music to 3/4.
+
+
+CAKEWALK BY BANDLAB / SONAR (ARA)
+---------------------------------
+Rescan:   Preferences > File > VST Settings > Scan.
+ARA:      Select a clip, right-click > Region FX > Create Vocal Region FX.
+Insert:   Track FX bin > Audio FX > Vocal.
+
+
+OTHER VST3 HOSTS (real-time mode only)
+--------------------------------------
+Bitwig Studio, Ableton Live 10+, FL Studio, Reason, Ardour, Pro Tools (no:
+Pro Tools needs AAX, not supported yet), Logic (no: Mac only).
+Add Vocal as an insert effect on the vocal track. For the sidechain rider,
+route a music bus to Vocal's sidechain input and press "Sidechain".
+
+
+TROUBLESHOOTING
+---------------
+- Vocal shows twice: an old copy exists elsewhere (e.g. a custom VST3
+  folder). Delete it and rescan.
+- "Analysing take..." does not finish in ARA mode: the clip's sample rate
+  must match the project sample rate.
+- Uninstall: Windows Settings > Apps > Vocal > Uninstall.
