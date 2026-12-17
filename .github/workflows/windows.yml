@@ -3,12 +3,16 @@ name: Windows build
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
 
 env:
   PLUGINVAL_VERSION: v1.0.4
   VST3SDK_TAG: v3.7.12_build_20
+
+permissions:
+  contents: write   # only used to attach the installer to a release on v* tags
 
 jobs:
   build:
@@ -52,6 +56,67 @@ jobs:
           $vst3 = "build/plugin/VocalPlugin_artefacts/Release/VST3/Vocal.vst3"
           ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process --timeout-ms 300000 --output-dir pluginval-logs $vst3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(Vocal VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $plugin = (Resolve-Path build/plugin/VocalPlugin_artefacts/Release/VST3/Vocal.vst3).Path
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$version" "/DPluginDir=$plugin" "/DOutputDir=$PWD\installer-out" installer\Vocal.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem installer-out
+
+      - name: Test installer (install, validate installed plug-in, uninstall)
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem installer-out -Filter *.exe | Select-Object -First 1).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait
+          $installed = "${env:CommonProgramFiles}\VST3\Vocal.vst3"
+          if (-not (Test-Path "$installed\Contents\x86_64-win\Vocal.vst3")) { Get-Content install.log; throw "plug-in not installed at $installed" }
+          Get-ChildItem -Recurse $installed | Select-Object FullName
+          ./pluginval/pluginval.exe --strictness-level 5 --validate-in-process --skip-gui-tests --timeout-ms 300000 $installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstaller = "${env:ProgramFiles}\PluginCompany\Vocal\unins000.exe"
+          Start-Process $uninstaller -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path $installed) { throw "uninstall left $installed behind" }
+          Write-Host "Install, validation and uninstall OK"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vocal-Installer-Windows-x64
+          path: installer-out/*.exe
+
+      # Same as the other plug-ins: the build goes to a "builds-windows" branch,
+      # so it can be downloaded with plain git or from GitHub's file view.
+      - name: Publish installer and VST3 zip to builds-windows branch
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir out
+          cp installer-out/*.exe out/
+          (cd build/plugin/VocalPlugin_artefacts/Release/VST3 && 7z a -tzip "$GITHUB_WORKSPACE/out/Vocal-VST3-ARA-Windows-x64-build-${GITHUB_SHA::7}.zip" "Vocal.vst3" '-xr!*.pdb' > /dev/null)
+          cp installer/DAW_SETUP.txt out/
+          echo "${GITHUB_SHA}" > out/COMMIT.txt
+          cd out
+          git init -q -b builds-windows
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add .
+          git commit -qm "Windows build ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" builds-windows
+
+      - name: Attach installer to the GitHub release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = (Get-ChildItem installer-out -Filter *.exe | Select-Object -First 1).FullName
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title "Vocal $env:GITHUB_REF_NAME" --notes "Windows x64 installer (VST3 with ARA 2)." }
+          gh release upload $env:GITHUB_REF_NAME $setup --clobber
 
       - name: Editor screenshots (synthetic take)
         shell: pwsh

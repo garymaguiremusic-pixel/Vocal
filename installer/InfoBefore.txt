@@ -1,0 +1,17 @@
+Vocal - vocal clean-up and leveling (VST3 with ARA 2)
+
+This installs one plug-in file that works in every VST3 DAW:
+
+  C:\Program Files\Common Files\VST3\Vocal.vst3
+
+- In DAWs that support ARA 2 (Studio One, Cubase/Nuendo, REAPER,
+  Cakewalk/Sonar) you can open Vocal as an ARA extension on an audio clip:
+  it analyses the whole take and shows the take editor.
+- In every other VST3 DAW (and as a normal insert in the ARA DAWs) it runs
+  in real-time mode, with a fixed latency of about 40 ms that the DAW
+  compensates.
+
+The VST3 and ARA "versions" are the same file, so the DAW lists Vocal once.
+
+Please close your DAW before continuing. After installing, rescan
+plug-ins in your DAW if Vocal does not appear (see the setup guide).

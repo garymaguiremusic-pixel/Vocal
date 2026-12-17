@@ -133,6 +133,27 @@ the knobs above apply, plus:
 - **Bad input:** NaN or infinite samples from upstream are treated as
   silence, so they never get stuck in the processing.
 
+## Installing (Windows 10/11 x64)
+Every push to `main` builds the plug-in, runs the tests, pluginval and the
+ARA test host, then commits the build to the **`builds-windows`** branch:
+
+- **`Vocal-<version>-Windows-x64-Setup.exe`:** the installer. Run it, and
+  close your DAW first. It installs `Vocal.vst3` to
+  `C:\Program Files\Common Files\VST3\` and registers an uninstaller under
+  Windows Settings > Apps.
+- **`Vocal-VST3-ARA-Windows-x64-build-<commit>.zip`:** the same plug-in
+  without an installer. Unzip `Vocal.vst3` into that folder.
+- **`DAW_SETUP.txt`:** how to load it in Studio One, Cubase/Nuendo, REAPER,
+  Cakewalk and other hosts.
+
+**VST3 and ARA are one file.** ARA hosts (Studio One, Cubase/Nuendo,
+REAPER, Cakewalk) offer Vocal as an ARA extension on a clip. Every VST3 host
+can also load it as a real-time insert. Your DAW lists it once.
+
+The installer is not code-signed yet, so Windows SmartScreen shows "Windows
+protected your PC". Click **More info > Run anyway**. Signing needs a
+code-signing certificate.
+
 ## Building on Windows
 
 Requirements:
