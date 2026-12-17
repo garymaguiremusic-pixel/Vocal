@@ -1,6 +1,9 @@
 #include "vocalcore/EditDocument.h"
 #include "vocalcore/BinaryIO.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace vc
 {
 namespace
@@ -96,6 +99,55 @@ std::vector<std::uint8_t> EditDocument::serialize() const
     return std::move (w.bytes);
 }
 
+namespace
+{
+    // Values from a file are never trusted: NaN or out-of-range numbers (a
+    // damaged project, or a bug in some future version) would reach the DSP.
+    // Each field is clamped to what the UI can set; non-finite values fall
+    // back to the default.
+    float safe (float v, float lo, float hi, float def) noexcept
+    {
+        return std::isfinite (v) ? std::clamp (v, lo, hi) : def;
+    }
+
+    void makeSafe (EditDocument& d)
+    {
+        const EditDocument def;
+        auto& l = d.leveler;
+        l.targetLufs      = safe (l.targetLufs,      -40.0f,   0.0f, def.leveler.targetLufs);
+        l.rangeDb         = safe (l.rangeDb,           0.0f,  24.0f, def.leveler.rangeDb);
+        l.speedPercent    = safe (l.speedPercent,      0.0f, 100.0f, def.leveler.speedPercent);
+        l.preservePercent = safe (l.preservePercent,   0.0f, 100.0f, def.leveler.preservePercent);
+        auto& c = d.cleanup;
+        c.breathGainDb        = safe (c.breathGainDb,      -40.0f,   0.0f, def.cleanup.breathGainDb);
+        c.sibilanceGainDb     = safe (c.sibilanceGainDb,   -24.0f,   0.0f, def.cleanup.sibilanceGainDb);
+        c.plosivePercent      = safe (c.plosivePercent,      0.0f, 100.0f, def.cleanup.plosivePercent);
+        c.clickInWordsPercent = safe (c.clickInWordsPercent, 0.0f, 100.0f, def.cleanup.clickInWordsPercent);
+        c.clickBetweenPercent = safe (c.clickBetweenPercent, 0.0f, 100.0f, def.cleanup.clickBetweenPercent);
+        c.outputGainDb        = safe (c.outputGainDb,      -24.0f,  24.0f, def.cleanup.outputGainDb);
+        d.restore.dereverbPercent  = safe (d.restore.dereverbPercent,  0.0f, 100.0f, 0.0f);
+        d.restore.isolationPercent = safe (d.restore.isolationPercent, 0.0f, 100.0f, 0.0f);
+
+        for (auto& o : d.gainOverrides)
+            for (auto& g : o.gainDb) g = safe (g, -48.0f, 48.0f, 0.0f);
+        std::erase_if (d.gainOverrides, [] (const CurveOverride& o) { return o.start < 0 || o.gainDb.empty(); });
+
+        for (auto& o : d.eventOverrides) o.amountPercent = safe (o.amountPercent, 0.0f, 200.0f, 100.0f);
+        std::erase_if (d.eventOverrides, [] (const EventOverride& o) { return o.start < 0 || o.end < o.start; });
+
+        for (auto& e : d.spectralEdits)
+        {
+            e.gainDb = safe (e.gainDb, -120.0f, 0.0f, -24.0f);
+            std::erase_if (e.cells, [] (const SpectralSpan& s) { return s.frame < 0 || s.bin1 <= s.bin0; });
+        }
+        // The STFT grid must be one we can build (a power of two, 256-16384).
+        std::erase_if (d.spectralEdits, [] (const SpectralEdit& e)
+        {
+            return e.fftSize < 256 || e.fftSize > 16384 || (e.fftSize & (e.fftSize - 1)) != 0 || e.cells.empty();
+        });
+    }
+} // namespace
+
 std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint8_t> bytes)
 {
     EditDocument doc;
@@ -139,7 +191,10 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                     o.hopSamples = static_cast<int> (s.u32());
                     o.locked = s.boolean();
                     const auto numValues = s.u32();
-                    if (! s.ok() || numValues > (1u << 26) || o.hopSamples <= 0) return std::nullopt;
+                    // Check the length against the bytes left before allocating:
+                    // a corrupt count must not ask for gigabytes.
+                    if (! s.ok() || numValues > s.rawRemaining().size() / 4 || o.hopSamples <= 0 || o.hopSamples > (1 << 16))
+                        return std::nullopt;
                     o.gainDb.resize (numValues);
                     for (auto& g : o.gainDb) g = s.f32();
                     doc.gainOverrides.push_back (std::move (o));
@@ -177,7 +232,7 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                     e.gainDb = s.f32();
                     e.fftSize = s.u32();
                     const auto numCells = s.u32();
-                    if (! s.ok() || numCells > (1u << 26)) return std::nullopt;
+                    if (! s.ok() || numCells > s.rawRemaining().size() / 12) return std::nullopt;
                     e.cells.resize (numCells);
                     for (auto& c : e.cells)
                     {
@@ -206,6 +261,7 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
         // advance the outer reader past the section body
         for (std::uint32_t i = 0; i < len; ++i) r.u8();
     }
+    makeSafe (doc);
     return doc;
 }
 } // namespace vc

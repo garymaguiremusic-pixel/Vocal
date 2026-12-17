@@ -787,6 +787,15 @@ struct Chain::Impl
     }
 
     //==========================================================================
+    /** NaN or Inf from a misbehaving plug-in upstream would stay in every
+        filter and tracker for good: treat it as silence. Anything beyond
+        +36 dBFS is clipped there for the same reason. */
+    static float sanitize (float x) noexcept
+    {
+        constexpr float limit = 64.0f;
+        return std::isfinite (x) ? std::clamp (x, -limit, limit) : 0.0f;
+    }
+
     void process (float* const* ch, int numChannels, int n, const float* const* sc, int numSc) noexcept
     {
         numChannels = std::clamp (numChannels, 0, maxChannels);
@@ -801,7 +810,7 @@ struct Chain::Impl
             float mono = 0.0f;
             for (int c = 0; c < numChannels; ++c)
             {
-                const float x = ch[c][i];
+                const float x = sanitize (ch[c][i]);
                 chRaw[std::size_t (c)][t] = x;
                 dry[std::size_t (c)][t] = x;
                 inMeter.add (c, x);
@@ -809,7 +818,7 @@ struct Chain::Impl
             }
             mono *= invCh;
             for (int c = 0; c < numSc; ++c)
-                if (sc != nullptr && sc[c] != nullptr) scMeter.add (c, sc[c][i]);
+                if (sc != nullptr && sc[c] != nullptr) scMeter.add (c, sanitize (sc[c][i]));
 
             // ---------------- stage A: de-click ----------------
             monoRaw[t] = mono;

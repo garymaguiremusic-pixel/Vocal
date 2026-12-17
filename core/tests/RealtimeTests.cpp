@@ -1,3 +1,4 @@
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 
 #include "TestSignals.h"
@@ -462,4 +463,47 @@ TEST_CASE ("Real-time de-reverb learns the room and shortens tails")
         CHECK (rmsDb (wet, at (end + 0.15), at (end + 0.45)) - rmsDb (out, at (end + 0.15), at (end + 0.45)) > 5.0);
         CHECK (std::abs (rmsDb (wet, at (end - 0.4), at (end - 0.1)) - rmsDb (out, at (end - 0.4), at (end - 0.1))) < 3.0);
     }
+}
+
+TEST_CASE ("Real-time chain recovers from NaN and infinite input")
+{
+    // A broken plug-in earlier in the chain can send NaN or Inf. The output
+    // must never carry them on, and the chain must come back to normal.
+    const double sr = 48000.0;
+    testsig::ReferenceTake take (sr);
+    vc::rt::Chain chain;
+    chain.prepare (sr, 512, 2);
+    vc::rt::Settings s;
+    s.restore = { 50.0f, 50.0f };
+    s.useSidechain = true;
+    chain.setSettings (s);
+
+    std::vector<float> l = take.audio, r = take.audio;
+    for (std::size_t i = 20000; i < 20512; ++i)
+    {
+        l[i] = std::numeric_limits<float>::quiet_NaN();
+        r[i] = (i & 1) ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity();
+    }
+    std::vector<float> sl = l, sr2 = r;
+    bool allFinite = true;
+    for (std::size_t pos = 0; pos + 512 <= l.size(); pos += 512)
+    {
+        float* p[2] { l.data() + pos, r.data() + pos };
+        const float* sc[2] { sl.data() + pos, sr2.data() + pos };
+        chain.process (p, 2, 512, sc, 2);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                allFinite = allFinite && std::isfinite (p[c][i]);
+    }
+    CHECK (allFinite);
+
+    // The second phrase (2.7 s on, well after the bad block) still comes out
+    // at a sensible level.
+    const auto lat = std::size_t (chain.latencySamples());
+    double e = 0;
+    for (std::size_t i = std::size_t (2.9 * sr) + lat; i < std::size_t (3.2 * sr) + lat && i < l.size(); ++i) e += double (l[i]) * l[i];
+    CHECK (e > 1e-3);
+    const auto m = chain.meters();
+    CHECK (std::isfinite (m.outputLufs));
+    CHECK (std::isfinite (m.riderGainDb));
 }

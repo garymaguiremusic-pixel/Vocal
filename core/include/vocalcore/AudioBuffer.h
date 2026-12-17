@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cmath>
 #include <vector>
 
 namespace vc
@@ -18,6 +19,17 @@ struct AudioBuffer
 
     std::size_t numChannels() const noexcept { return channels.size(); }
     std::size_t numSamples() const noexcept  { return channels.empty() ? 0 : channels[0].size(); }
+
+    /** Replaces NaN and infinite samples with silence (a damaged file or a
+        broken plug-in upstream). Returns how many were replaced. */
+    std::size_t sanitize() noexcept
+    {
+        std::size_t replaced = 0;
+        for (auto& ch : channels)
+            for (auto& x : ch)
+                if (! std::isfinite (x)) { x = 0.0f; ++replaced; }
+        return replaced;
+    }
 
     /** Average of all channels: analysis always runs on a mono sum. */
     std::vector<float> mixToMono() const
