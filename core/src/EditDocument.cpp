@@ -8,6 +8,7 @@ namespace
     constexpr std::uint32_t kSectionLeveler = 1;
     constexpr std::uint32_t kSectionCleanup = 2;
     constexpr std::uint32_t kSectionGainOverrides = 3;
+    constexpr std::uint32_t kSectionEventOverrides = 4;
     constexpr std::uint32_t kSectionEnd = 0xFFFFFFFF;
 
     // Each section is tag | u32 byte length | body, so readers can skip
@@ -53,6 +54,18 @@ std::vector<std::uint8_t> EditDocument::serialize() const
             s.boolean (o.locked);
             s.u32 (static_cast<std::uint32_t> (o.gainDb.size()));
             for (float g : o.gainDb) s.f32 (g);
+        }
+    });
+    writeSection (w, kSectionEventOverrides, [this] (BinaryWriter& s)
+    {
+        s.u32 (static_cast<std::uint32_t> (eventOverrides.size()));
+        for (const auto& o : eventOverrides)
+        {
+            s.u8 (static_cast<std::uint8_t> (o.type));
+            s.i64 (o.start);
+            s.i64 (o.end);
+            s.u8 (static_cast<std::uint8_t> (o.action));
+            s.f32 (o.amountPercent);
         }
     });
     w.u32 (kSectionEnd);
@@ -106,6 +119,27 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                     o.gainDb.resize (numValues);
                     for (auto& g : o.gainDb) g = s.f32();
                     doc.gainOverrides.push_back (std::move (o));
+                }
+                break;
+            }
+            case kSectionEventOverrides:
+            {
+                const auto count = s.u32();
+                for (std::uint32_t i = 0; i < count && s.ok(); ++i)
+                {
+                    EventOverride o;
+                    const auto type = s.u8();
+                    o.start = s.i64();
+                    o.end = s.i64();
+                    const auto action = s.u8();
+                    o.amountPercent = s.f32();
+                    if (! s.ok()) return std::nullopt;
+                    if (type > static_cast<std::uint8_t> (EventType::Click)
+                        || action > static_cast<std::uint8_t> (EventAction::Force))
+                        continue;   // written by a newer version: drop rather than misread
+                    o.type = static_cast<EventType> (type);
+                    o.action = static_cast<EventAction> (action);
+                    doc.eventOverrides.push_back (o);
                 }
                 break;
             }

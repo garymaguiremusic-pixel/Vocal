@@ -25,8 +25,12 @@ struct Fixture
         analysis = analysis::analyze (take.audio, take.sr);
     }
 
-    AnalysisResult renderAndReanalyse (const EditDocument& doc) const
+    // Clean-up is switched off here: these tests measure the leveler alone
+    // (lowering breaths also lowers the re-analysed noise floor, which moves
+    // the measured phrase boundaries).
+    AnalysisResult renderAndReanalyse (EditDocument doc) const
     {
+        doc.cleanup = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, doc.cleanup.outputGainDb };
         auto out = render::renderTake (original, analysis, doc);
         REQUIRE (out.has_value());
         return analysis::analyze (out->audio.channels[0], take.sr);

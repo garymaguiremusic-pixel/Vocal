@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cleanup/EventEdits.h"
 #include "level/GainCurve.h"
 
 #include <cstdint>
@@ -42,6 +43,7 @@ struct EditDocument
     LevelerSettings leveler;
     CleanupSettings cleanup;
     std::vector<CurveOverride> gainOverrides;   // drawn and locked gain, non-overlapping, sorted
+    std::vector<EventOverride> eventOverrides;  // per-event bypass/force/amount
 
     bool operator== (const EditDocument&) const = default;
 

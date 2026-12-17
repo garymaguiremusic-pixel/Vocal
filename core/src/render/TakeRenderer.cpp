@@ -1,4 +1,5 @@
 #include "vocalcore/render/TakeRenderer.h"
+#include "vocalcore/cleanup/Cleanup.h"
 #include "vocalcore/level/Leveler.h"
 
 #include <cmath>
@@ -42,6 +43,8 @@ std::optional<RenderOutput> renderTake (const AudioBuffer& original,
     RenderOutput out;
     out.audio = original;   // copy: the original stays untouched
     if (cancelled()) return std::nullopt;
+
+    if (! cleanup::apply (out.audio, analysis, edits, cancel)) return std::nullopt;
 
     out.automaticGain = level::automaticCurve (analysis, edits.leveler);
     out.finalGain = level::finalCurve (out.automaticGain, edits.gainOverrides);
