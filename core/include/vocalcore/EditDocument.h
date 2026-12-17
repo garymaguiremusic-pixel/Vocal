@@ -2,6 +2,7 @@
 
 #include "cleanup/EventEdits.h"
 #include "level/GainCurve.h"
+#include "spectral/SpectralEdits.h"
 
 #include <cstdint>
 #include <optional>
@@ -44,6 +45,7 @@ struct EditDocument
     CleanupSettings cleanup;
     std::vector<CurveOverride> gainOverrides;   // drawn and locked gain, non-overlapping, sorted
     std::vector<EventOverride> eventOverrides;  // per-event bypass/force/amount
+    std::vector<SpectralEdit> spectralEdits;    // spectral editor selections, in drawing order
 
     bool operator== (const EditDocument&) const = default;
 

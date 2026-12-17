@@ -19,7 +19,7 @@ struct RenderOutput
 
 /** Applies an edit document to the original take. The original is never
     modified. Returns nothing if cancel() turned true part-way through.
-    Processing order: clean-up -> leveler gain -> output gain. */
+    Processing order: event clean-up -> spectral edits -> leveler gain -> output gain. */
 std::optional<RenderOutput> renderTake (const AudioBuffer& original,
                                         const AnalysisResult& analysis,
                                         const EditDocument& edits,

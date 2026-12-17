@@ -9,6 +9,7 @@ namespace
     constexpr std::uint32_t kSectionCleanup = 2;
     constexpr std::uint32_t kSectionGainOverrides = 3;
     constexpr std::uint32_t kSectionEventOverrides = 4;
+    constexpr std::uint32_t kSectionSpectralEdits = 5;
     constexpr std::uint32_t kSectionEnd = 0xFFFFFFFF;
 
     // Each section is tag | u32 byte length | body, so readers can skip
@@ -66,6 +67,23 @@ std::vector<std::uint8_t> EditDocument::serialize() const
             s.i64 (o.end);
             s.u8 (static_cast<std::uint8_t> (o.action));
             s.f32 (o.amountPercent);
+        }
+    });
+    writeSection (w, kSectionSpectralEdits, [this] (BinaryWriter& s)
+    {
+        s.u32 (static_cast<std::uint32_t> (spectralEdits.size()));
+        for (const auto& e : spectralEdits)
+        {
+            s.u8 (static_cast<std::uint8_t> (e.action));
+            s.f32 (e.gainDb);
+            s.u32 (e.fftSize);
+            s.u32 (static_cast<std::uint32_t> (e.cells.size()));
+            for (const auto& c : e.cells)
+            {
+                s.u32 (static_cast<std::uint32_t> (c.frame));
+                s.u32 (c.bin0);
+                s.u32 (c.bin1);
+            }
         }
     });
     w.u32 (kSectionEnd);
@@ -140,6 +158,33 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                     o.type = static_cast<EventType> (type);
                     o.action = static_cast<EventAction> (action);
                     doc.eventOverrides.push_back (o);
+                }
+                break;
+            }
+            case kSectionSpectralEdits:
+            {
+                const auto count = s.u32();
+                for (std::uint32_t i = 0; i < count && s.ok(); ++i)
+                {
+                    SpectralEdit e;
+                    const auto action = s.u8();
+                    e.gainDb = s.f32();
+                    e.fftSize = s.u32();
+                    const auto numCells = s.u32();
+                    if (! s.ok() || numCells > (1u << 26)) return std::nullopt;
+                    e.cells.resize (numCells);
+                    for (auto& c : e.cells)
+                    {
+                        c.frame = static_cast<std::int32_t> (s.u32());
+                        const auto b0 = s.u32(), b1 = s.u32();
+                        if (b0 > 0xFFFF || b1 > 0xFFFF) return std::nullopt;
+                        c.bin0 = static_cast<std::uint16_t> (b0);
+                        c.bin1 = static_cast<std::uint16_t> (b1);
+                    }
+                    if (! s.ok()) return std::nullopt;
+                    if (action > static_cast<std::uint8_t> (SpectralAction::Interpolate)) continue;   // newer action: drop
+                    e.action = static_cast<SpectralAction> (action);
+                    doc.spectralEdits.push_back (std::move (e));
                 }
                 break;
             }

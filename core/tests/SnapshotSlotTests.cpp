@@ -38,6 +38,10 @@ TEST_CASE ("SnapshotSlot: readers always see a complete snapshot under concurren
         }
     });
 
+    // Let the reader get going first, or a fast publisher can finish before
+    // the thread has started (seen as reads == 0 on a loaded machine).
+    while (reads.load() == 0) std::this_thread::yield();
+
     for (int i = 1; i <= 5000; ++i)
     {
         slot.publish (std::make_unique<Payload> (i));
