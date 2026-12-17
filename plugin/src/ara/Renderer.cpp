@@ -16,6 +16,7 @@ std::unique_ptr<RenderedData> renderModification (const SourceData& source,
         return nullptr;
 
     auto out = std::make_unique<RenderedData>();
+    out->peaks = std::make_shared<const Peaks> (computePeaks (result->audio));
     out->audio = std::make_shared<const vc::AudioBuffer> (std::move (result->audio));
     out->finalGain = std::make_shared<const vc::GainCurve> (std::move (result->finalGain));
     out->automaticGain = std::make_shared<const vc::GainCurve> (std::move (result->automaticGain));

@@ -146,3 +146,54 @@ See [PLAN.md](PLAN.md).
 - **Edits:** draw, overlapping draws (splitting older strokes), lock
   surviving a target change, reset, and override serialisation.
 - pluginval at strictness 10 and the ARA SDK test host (all 11 suites): pass.
+
+## M4: Plosive, de-click, breath and sibilance processing (done)
+
+**Built**
+- `core/cleanup`: event-based clean-up, run before the leveler. Every module
+  touches only its events plus short fades; all other samples stay
+  bit-identical.
+  - **Plosive:** zero-phase high-pass (60–180 Hz with amount) over the pop,
+    with a 5 ms fade-in and a 20 ms fade-out.
+  - **De-click:** the click span is rebuilt from forward and backward linear
+    prediction (order up to 32, 10 ms+ of context each side), crossfaded
+    across the gap. Separate sensitivities for clicks in words and between
+    phrases map 0–100 % to a strength threshold (0 % = off).
+  - **Breath:** gain with raised-cosine fades inside the breath, edges
+    snapped to zero crossings (±2 ms).
+  - **Sibilance:** split-band de-esser; zero-phase 4th-order 4 kHz low band,
+    high band = x − low (perfect reconstruction), gain on the high band only.
+  - `plan()` decides what happens to each event. The renderer and the
+    editor both use it, so the markers always match the audio.
+- **Per-event edits** (`EventOverride`): Automatic / Bypass / Force plus an
+  amount of 0–200 %. They're anchored to the event span and re-attach to the
+  most-overlapping event of the same type after re-analysis. Saved as new
+  section 4 of the edit document. Format version is still 1: older readers
+  skip unknown sections, and newer type/action values are dropped rather
+  than misread.
+- **Editor:** a four-row event strip with click, right-click menu, 1 % wheel
+  steps and hover descriptions. The waveform overlay is now the rendered
+  audio (peaks computed on the render thread). The status line shows
+  processed/total per type. Preview mode renders through the core, so the
+  snapshot tool exercises the real chain.
+
+**Tested** (40 test cases)
+- **De-click:** both reference clicks are gone on re-analysis and only the
+  click spans change. A 40-sample burst on a 220 + 660 Hz signal is restored
+  to within 0.02. Sensitivity 0 % keeps the in-word click. Force and Bypass
+  overrides work.
+- **Plosive:** energy below 100 Hz in the pop drops by more than 12 dB at
+  44.1, 48 and 96 kHz. The following vowel changes less than 0.05 dB; nothing
+  outside the pop plus its fades changes.
+- **Breath:** −10 dB ±0.1 in the body of the breath. Per-sample gain step
+  is under 0.01. A 50 % override gives −5 dB; Bypass is bit-identical.
+- **De-esser:** high band −6 dB ±0.7 on the sibilant and nothing outside the
+  sibilant spans. On a 300 Hz + 9 kHz test signal: 300 Hz unchanged
+  (±0.1 dB), 9 kHz −12 dB ±0.5.
+- **No new clicks:** with every module at maximum, re-analysis finds no
+  click that wasn't in the original.
+- Stereo is processed identically per channel. Cancellation works. Event
+  overrides round-trip and re-attach after boundary moves.
+- Leveler tests now measure the leveler alone. Lowering breaths also lowers
+  their floor-level tails, which moves the re-analysed noise floor.
+- pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.

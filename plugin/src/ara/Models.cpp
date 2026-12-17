@@ -3,6 +3,20 @@
 
 namespace vocal
 {
+Peaks computePeaks (const vc::AudioBuffer& audio)
+{
+    const auto mono = audio.mixToMono();
+    Peaks peaks;
+    peaks.reserve (mono.size() / kPeakBucket + 1);
+    for (std::size_t i = 0; i < mono.size(); i += kPeakBucket)
+    {
+        const auto end = std::min (mono.size(), i + kPeakBucket);
+        const auto [lo, hi] = std::minmax_element (mono.begin() + (std::ptrdiff_t) i, mono.begin() + (std::ptrdiff_t) end);
+        peaks.emplace_back (*lo, *hi);
+    }
+    return peaks;
+}
+
 namespace
 {
     /** Runs fn on the message thread if the object is still alive by then. */
@@ -156,16 +170,7 @@ void SourceModel::runLoadJob (std::uint64_t generation)
         engine.analysis().getCache().invalidateContent (previousHash);
 
     auto data = std::make_shared<SourceData>();
-    {
-        const auto mono = buffer->mixToMono();
-        data->peaks.reserve (mono.size() / SourceData::peakBucket + 1);
-        for (std::size_t i = 0; i < mono.size(); i += SourceData::peakBucket)
-        {
-            const auto end = std::min (mono.size(), i + SourceData::peakBucket);
-            const auto [lo, hi] = std::minmax_element (mono.begin() + (std::ptrdiff_t) i, mono.begin() + (std::ptrdiff_t) end);
-            data->peaks.emplace_back (*lo, *hi);
-        }
-    }
+    data->peaks = computePeaks (*buffer);
     data->audio = std::move (buffer);
     data->analysis = analysis;
     data->generation = generation;

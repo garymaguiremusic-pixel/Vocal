@@ -18,6 +18,11 @@ namespace vocal
 {
 class Engine;
 
+/** Waveform overview for the editor: min/max of the mono mix per bucket. */
+using Peaks = std::vector<std::pair<float, float>>;
+inline constexpr int kPeakBucket = 64;
+Peaks computePeaks (const vc::AudioBuffer& audio);
+
 /** Everything we know about one take's original content. Immutable once published. */
 struct SourceData
 {
@@ -25,9 +30,8 @@ struct SourceData
     std::shared_ptr<const vc::AnalysisResult> analysis;   // the one shared analysis pass
     std::uint64_t generation = 0;                         // bumps whenever the host changes content
 
-    /** Waveform overview for the editor: min/max of the mono mix per bucket. */
-    static constexpr int peakBucket = 64;
-    std::vector<std::pair<float, float>> peaks;
+    static constexpr int peakBucket = kPeakBucket;
+    Peaks peaks;                                          // of the original
 };
 
 /** The processed result for one audio modification. Immutable once published. */
@@ -36,6 +40,7 @@ struct RenderedData
     std::shared_ptr<const vc::AudioBuffer> audio;
     std::shared_ptr<const vc::GainCurve> finalGain;       // what the leveler applied
     std::shared_ptr<const vc::GainCurve> automaticGain;   // before user overrides
+    std::shared_ptr<const Peaks> peaks;                   // of the processed audio
     std::uint64_t sourceGeneration = 0;
     std::uint64_t renderGeneration = 0;
 };

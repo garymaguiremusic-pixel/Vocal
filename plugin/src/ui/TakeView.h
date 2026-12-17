@@ -3,13 +3,21 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../PluginProcessor.h"
+#include "vocalcore/cleanup/Cleanup.h"
 
 namespace vocal
 {
-/** The ARA editor's main view of one take: waveform (original and levelled),
-    phrases, detected events, and the editable gain curve.
+/** The ARA editor's main view of one take: event strip, waveform (original
+    and processed), phrases and the editable gain curve.
 
-    Mouse:
+    Event strip (top, one row per type: breath, sibilance, plosive, click):
+      click          switch the event between processed and bypassed
+                     (a click below the sensitivity threshold is forced on)
+      right-click    menu: auto / bypass / force, amount presets
+      wheel          change this event's amount by 1 % per notch
+      hover          shows what is done to the event
+
+    Gain lane:
       Draw tool   drag to paint gain (vertical position = dB)
       Lock tool   drag across a span to freeze its current gain
       Reset tool  drag across a span to return it to automatic
@@ -27,13 +35,14 @@ public:
     Tool getTool() const noexcept { return tool; }
     void zoomToFit();
 
-    /** Development preview (screenshots, UI tests): show this data instead of
-        the ARA take. Edits are applied to the preview overrides directly. */
-    void setPreviewData (std::shared_ptr<const SourceData> data,
-                         std::shared_ptr<const vc::GainCurve> finalCurve,
-                         std::shared_ptr<const vc::GainCurve> automaticCurve,
-                         std::vector<vc::CurveOverride> previewOverrides);
+    /** Development preview (screenshots, UI tests): show this take instead of
+        the ARA one. The view renders it itself and applies edits locally. */
+    void setPreviewData (std::shared_ptr<const SourceData> data, const vc::EditDocument& edits);
     bool hasPreview() const noexcept { return preview; }
+
+    /** Hover an event marker as if the mouse were over it (screenshots). */
+    void setHoveredEventForPreview (int plannedIndex) { hovered = plannedIndex; repaint(); }
+    const std::vector<vc::cleanup::PlannedEvent>& getPlannedEvents() const noexcept { return planned; }
 
     /** One-line status for the toolbar: analysis state and event counts. */
     juce::String getStatusText() const { return status; }
@@ -41,6 +50,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -48,15 +59,30 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     static constexpr float kDbRange = 24.0f;   // gain lane spans +/- this
+    static constexpr int kRowHeight = 8;       // one event-strip row
 
 private:
     void timerCallback() override;
     void refreshData();
+    void renderPreview();
+    void replan();
+    void changeEdits (const std::function<void (vc::EditDocument&)>& change);
+
+    // Event edits.
+    void setEventOverride (const vc::cleanup::PlannedEvent& p, vc::EventAction action, float amountPercent);
+    void toggleEvent (const vc::cleanup::PlannedEvent& p);
+    void showEventMenu (const vc::cleanup::PlannedEvent& p);
+    float overrideAmount (const vc::cleanup::PlannedEvent& p) const;
+    juce::String describe (const vc::cleanup::PlannedEvent& p) const;
+    bool isShown (const vc::cleanup::PlannedEvent& p) const;
+    int eventAt (juce::Point<float> pos) const;
+    juce::Rectangle<float> markerBounds (const vc::cleanup::PlannedEvent& p) const;
 
     double xToSample (float x) const;
     float sampleToX (double sample) const;
     float dbToY (float db) const;
     float yToDb (float y) const;
+    juce::Rectangle<float> stripArea() const;
     juce::Rectangle<float> laneArea() const;
 
     VocalAudioProcessor& processor;
@@ -66,7 +92,10 @@ private:
     std::shared_ptr<ModificationModel> model;
     std::shared_ptr<const SourceData> source;
     std::shared_ptr<const vc::GainCurve> finalGain, automaticGain;
-    std::vector<vc::CurveOverride> overrides;
+    std::shared_ptr<const Peaks> processedPeaks;
+    vc::EditDocument edits;
+    std::vector<vc::cleanup::PlannedEvent> planned;
+    const vc::AnalysisResult* plannedFor = nullptr;
     std::uint64_t shownRender = 0;
     juce::String status;
 
@@ -76,6 +105,8 @@ private:
     bool preview = false;
 
     // Interaction in progress.
+    int hovered = -1;                // index into planned
+    float wheelAccumulator = 0.0f;
     std::vector<std::pair<std::int64_t, float>> strokePoints;
     std::optional<std::pair<double, double>> dragSpan;
 };

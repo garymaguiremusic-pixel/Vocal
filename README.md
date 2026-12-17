@@ -23,6 +23,29 @@ and an instrument has no audio input. See [docs/PLAN.md](docs/PLAN.md) §1.
 - The editor window is freely resizable (800×500 up to 3840×2160), and its
   size is saved with the project.
 
+### Take view (ARA mode)
+- **Event strip** (top rows: breath, sibilance, plosive, click). Solid
+  markers are processed; outlined ones are left alone (hatched = bypassed).
+  - Click a marker to bypass it, or to bring it back. A click marker below
+    the sensitivity threshold is forced on.
+  - Right-click a marker for Automatic / Bypass / Always repair, amount
+    presets, or Reset this event.
+  - Mouse wheel over a breath, sibilance or plosive marker changes that
+    event's amount by 1 % per notch (0–200 %).
+  - Hover a marker to see what is done to it.
+- **Gain lane:** Draw, Lock and Reset tools edit the leveler curve. The
+  wheel scrolls; Ctrl+wheel zooms; double-click or Fit zooms to the whole
+  take.
+- The bright waveform is the processed take; the dim one is the original.
+
+### Clean-up
+| Knob | What it does |
+|---|---|
+| Breath | Gain applied to detected breaths (dB), with 15 ms fades inside the breath |
+| Sibilance | Gain on the band above 4 kHz during sibilants (split-band, zero-phase) |
+| Plosive | High-pass on the pop only: cutoff 60–180 Hz, zero-phase, faded in and out |
+| Word Click / Gap Click | Sensitivity for mouth clicks inside words / between phrases. 0 % repairs none. Repair is by linear-prediction interpolation |
+
 ## Building on Windows
 
 Requirements:

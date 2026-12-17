@@ -9,7 +9,6 @@
 #include "../core/tests/TestSignals.h"
 #include "vocalcore/analysis/Analyzer.h"
 #include "vocalcore/level/Leveler.h"
-#include "vocalcore/render/TakeRenderer.h"
 
 int main (int argc, char* argv[])
 {
@@ -22,12 +21,7 @@ int main (int argc, char* argv[])
     auto audio = std::make_shared<vc::AudioBuffer> (1, take.audio.size(), take.sr);
     audio->channels[0] = take.audio;
     data->analysis = std::make_shared<vc::AnalysisResult> (vc::analysis::analyze (take.audio, take.sr));
-    for (size_t i = 0; i < take.audio.size(); i += vocal::SourceData::peakBucket)
-    {
-        const auto e = std::min (take.audio.size(), i + vocal::SourceData::peakBucket);
-        const auto [lo, hi] = std::minmax_element (take.audio.begin() + (long) i, take.audio.begin() + (long) e);
-        data->peaks.emplace_back (*lo, *hi);
-    }
+    data->peaks = vocal::computePeaks (*audio);
     data->audio = audio;
 
     vc::EditDocument doc;
@@ -37,16 +31,27 @@ int main (int argc, char* argv[])
     doc.gainOverrides = vc::level::drawOverride ({}, hop, { { at (1.50), 2.0f }, { at (1.65), -4.0f }, { at (1.80), -1.0f } });
     const auto autoCurve = vc::level::automaticCurve (*data->analysis, doc.leveler);
     doc.gainOverrides = vc::level::lockRange (doc.gainOverrides, autoCurve, at (2.7), at (3.1));
-    auto rendered = vc::render::renderTake (*audio, *data->analysis, doc);
+    // Per-event edits: bypass the second sibilant, half-strength breath.
+    for (const auto& e : data->analysis->events)
+    {
+        if (e.type == vc::EventType::Sibilance && e.start > at (3.0))
+            doc.eventOverrides.push_back ({ e.type, e.start, e.end, vc::EventAction::Bypass, 100.0f });
+        if (e.type == vc::EventType::Breath)
+            doc.eventOverrides.push_back ({ e.type, e.start, e.end, vc::EventAction::Auto, 50.0f });
+    }
 
     vocal::VocalAudioProcessor processor;
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     auto* ed = dynamic_cast<vocal::VocalAudioProcessorEditor*> (editor.get());
     ed->setSize (w, h);
-    ed->getTakeView().setPreviewData (data,
-                                      std::make_shared<vc::GainCurve> (rendered->finalGain),
-                                      std::make_shared<vc::GainCurve> (rendered->automaticGain),
-                                      doc.gainOverrides);
+    auto& view = ed->getTakeView();
+    view.setPreviewData (data, doc);
+
+    // Hover the in-word click so its description shows.
+    const auto& planned = view.getPlannedEvents();
+    for (size_t i = 0; i < planned.size(); ++i)
+        if (planned[i].event.type == vc::EventType::Click && planned[i].event.start > at (1.6) && planned[i].event.start < at (1.8))
+            view.setHoveredEventForPreview ((int) i);
     ed->refreshMode();
     ed->resized();
 
