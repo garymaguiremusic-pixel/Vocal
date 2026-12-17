@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 /** De-reverb and vocal isolation (M6).
 
@@ -65,8 +66,52 @@ public:
     virtual void process (const FrameContext& frame, std::span<float> gainOut) = 0;
 };
 
+/** The built-in DSP estimator: Habets late-reverb suppression plus a
+    decision-directed Wiener gain from minimum statistics.
+
+    prepare() sets it up for a whole take (offline). prepareStreaming() sets
+    it up without an analysis for the real-time chain; after that, process(),
+    setAmounts() and setRt60() never allocate. */
+class DspEstimator final : public MaskEstimator
+{
+public:
+    explicit DspEstimator (const RestoreSettings& settings = {});
+
+    void prepare (const Grid& grid, const AnalysisResult& analysis, std::span<const float> mono) override;
+    void prepareStreaming (const Grid& grid, float rt60Seconds = 0.5f);
+    void reset() noexcept;
+    void process (const FrameContext& frame, std::span<float> gainOut) override;
+
+    void setAmounts (const RestoreSettings& settings) noexcept;
+    void setRt60 (float seconds) noexcept;
+    float getRt60() const noexcept { return rt60; }
+
+private:
+    void allocate (const Grid& grid);
+
+    static constexpr int kSubWindows = 8;
+    float dereverb = 0.0f, isolation = 0.0f;
+    Grid g;
+
+    float rt60 = 0.5f;
+    int delayFrames = 2;
+    float lateFactor = 0.0f, alphaX = 0.0f, frameDecay = 0.0f, kappa = 0.0f;
+    std::vector<std::vector<float>> history;
+    std::vector<float> lambdaX, lambdaR;
+
+    bool haveNoise = false;
+    std::vector<float> lambdaN, pSmooth, curMin, prevPower, prevGain, prevOut, raw;
+    std::vector<std::vector<float>> subMins;
+    int subLen = 1, subCount = 0, subIndex = 0;
+    float gapGain = 1.0f, alphaGap = 0.0f;
+    std::int64_t frameIndex = 0;
+};
+
 /** The built-in DSP estimator for these settings. */
 std::unique_ptr<MaskEstimator> makeDspEstimator (const RestoreSettings& settings);
+
+/** Square-root periodic Hann window (perfect reconstruction at 75 % overlap). */
+std::vector<float> sqrtHannWindow (int size);
 
 /** Applies restoration to the take in place. Settings at 0 % leave the audio
     untouched. `estimator` overrides the built-in one (tests, future models).

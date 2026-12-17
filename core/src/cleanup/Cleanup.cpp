@@ -24,25 +24,26 @@ namespace
         for (std::size_t i = x.size(); i-- > 0;) out[i] = f.process (out[i]);
     }
 
-    /** Linear prediction of `count` samples following `context` (in time order). */
-    std::vector<float> predictForward (std::span<const float> context, std::size_t count, int order)
+    /** Linear prediction of `count` samples following `context` (in time
+        order) into out, using the scratch memory. */
+    void predictForward (std::span<const float> context, std::size_t count, int order, GapScratch& m, float* out) noexcept
     {
-        std::vector<float> win (context.size());
-        for (std::size_t i = 0; i < win.size(); ++i)
-            win[i] = context[i] * (0.5f - 0.5f * std::cos (2.0f * kPi * float (i) / float (win.size())));
-        const auto a = dsp::lpcCoefficients (win.data(), win.size(), order);
+        const auto n = context.size();
+        for (std::size_t i = 0; i < n; ++i)
+            m.win[i] = context[i] * (0.5f - 0.5f * std::cos (2.0f * kPi * float (i) / float (n)));
+        dsp::lpcCoefficientsInto (m.win.data(), n, order, m.a.data(), m.r.data(), m.tmp.data());
 
-        std::vector<float> hist (context.begin(), context.end());
-        std::vector<float> out (count);
+        float* hist = m.ext.data();
+        std::copy (context.begin(), context.end(), hist);
         for (std::size_t i = 0; i < count; ++i)
         {
+            const auto len = n + i;
             double p = 0.0;
-            for (std::size_t k = 1; k < a.size() && k <= hist.size(); ++k)
-                p -= a[k] * hist[hist.size() - k];
+            for (std::size_t k = 1; k <= std::size_t (order) && k <= len; ++k)
+                p -= m.a[k] * hist[len - k];
             out[i] = float (p);
-            hist.push_back (out[i]);
+            hist[len] = out[i];
         }
-        return out;
     }
 
     //==========================================================================
@@ -239,43 +240,71 @@ std::int64_t nearestZeroCrossing (std::span<const float> x, std::int64_t pos, st
     return std::clamp<std::int64_t> (pos, 0, n);
 }
 
+void GapScratch::prepare (std::size_t context, std::size_t gap, int order)
+{
+    maxContext = context;
+    maxGap = gap;
+    maxOrder = order;
+    win.assign (context, 0.0f);
+    ext.assign (context + gap + 1, 0.0f);
+    reversed.assign (context, 0.0f);
+    backward.assign (gap, 0.0f);
+    a.assign (std::size_t (order) + 1, 0.0);
+    r.assign (std::size_t (order) + 1, 0.0);
+    tmp.assign (std::size_t (order) + 1, 0.0);
+}
+
 void interpolateGap (std::span<float> x, std::int64_t start, std::int64_t end, double sampleRate)
+{
+    const auto len = std::max<std::int64_t> (0, end - start);
+    const auto ctx = std::max<std::int64_t> (4 * len, std::int64_t (0.01 * sampleRate));
+    GapScratch scratch;
+    scratch.prepare (std::size_t (ctx), std::size_t (len), 32);
+    interpolateGap (x, start, end, sampleRate, scratch);
+}
+
+bool interpolateGap (std::span<float> x, std::int64_t start, std::int64_t end, double sampleRate, GapScratch& m) noexcept
 {
     const auto n = std::int64_t (x.size());
     start = std::clamp<std::int64_t> (start, 0, n);
     end = std::clamp<std::int64_t> (end, start, n);
     const auto len = end - start;
-    if (len <= 0) return;
+    if (len <= 0) return true;
+    if (std::size_t (len) > m.maxGap) return false;
 
-    const auto ctx = std::max<std::int64_t> (4 * len, std::int64_t (0.01 * sampleRate));
+    const auto ctx = std::min (std::max<std::int64_t> (4 * len, std::int64_t (0.01 * sampleRate)), std::int64_t (m.maxContext));
     const auto leftLen = std::min (ctx, start), rightLen = std::min (ctx, n - end);
-    const int order = int (std::clamp<std::int64_t> (std::min (ctx, std::max (leftLen, rightLen)) / 4, 2, 32));
+    const int order = int (std::clamp<std::int64_t> (std::min (ctx, std::max (leftLen, rightLen)) / 4, 2, std::max (2, m.maxOrder)));
     const bool useLeft = leftLen >= 2 * order, useRight = rightLen >= 2 * order;
-
-    std::vector<float> fwd, bwd;
-    if (useLeft)
-        fwd = predictForward (x.subspan (std::size_t (start - leftLen), std::size_t (leftLen)), std::size_t (len), order);
-    if (useRight)
-    {
-        std::vector<float> rev (static_cast<std::size_t> (rightLen));
-        for (std::int64_t i = 0; i < rightLen; ++i) rev[std::size_t (i)] = x[std::size_t (end + rightLen - 1 - i)];
-        bwd = predictForward (rev, std::size_t (len), order);
-        std::reverse (bwd.begin(), bwd.end());
-    }
 
     const float leftEdge = start > 0 ? x[std::size_t (start - 1)] : 0.0f;
     const float rightEdge = end < n ? x[std::size_t (end)] : 0.0f;
+
+    // Forward prediction goes straight into the gap (nothing reads the gap).
+    if (useLeft)
+        predictForward (x.subspan (std::size_t (start - leftLen), std::size_t (leftLen)), std::size_t (len), order, m,
+                        x.data() + start);
+    // Backward prediction: forward prediction of the time-reversed right context.
+    if (useRight)
+    {
+        for (std::int64_t i = 0; i < rightLen; ++i) m.reversed[std::size_t (i)] = x[std::size_t (end + rightLen - 1 - i)];
+        predictForward ({ m.reversed.data(), std::size_t (rightLen) }, std::size_t (len), order, m, m.backward.data());
+    }
+
     for (std::int64_t i = 0; i < len; ++i)
     {
         const float t = float (i + 1) / float (len + 1);
         const float w = std::sin (0.5f * kPi * t) * std::sin (0.5f * kPi * t);   // 0 -> 1 across the gap
+        const float f = useLeft ? x[std::size_t (start + i)] : 0.0f;
+        const float b = useRight ? m.backward[std::size_t (len - 1 - i)] : 0.0f;
         float v;
-        if (useLeft && useRight) v = (1.0f - w) * fwd[std::size_t (i)] + w * bwd[std::size_t (i)];
-        else if (useLeft)        v = fwd[std::size_t (i)] * (1.0f - w);
-        else if (useRight)       v = bwd[std::size_t (i)] * w;
+        if (useLeft && useRight) v = (1.0f - w) * f + w * b;
+        else if (useLeft)        v = f * (1.0f - w);
+        else if (useRight)       v = b * w;
         else                     v = leftEdge + (rightEdge - leftEdge) * t;
         x[std::size_t (start + i)] = v;
     }
+    return true;
 }
 
 void zeroPhaseHighPass (std::span<const float> x, std::span<float> out, double sampleRate, double cutoffHz)

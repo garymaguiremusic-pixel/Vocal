@@ -50,6 +50,21 @@ std::int64_t nearestZeroCrossing (std::span<const float> x, std::int64_t pos, st
     prediction from the surrounding audio (autoregressive interpolation). */
 void interpolateGap (std::span<float> x, std::int64_t start, std::int64_t end, double sampleRate);
 
+/** Pre-allocated memory for the real-time interpolateGap. */
+struct GapScratch
+{
+    void prepare (std::size_t maxContext, std::size_t maxGap, int maxOrder);
+    std::size_t maxContext = 0, maxGap = 0;
+    int maxOrder = 0;
+    std::vector<float> win, ext, reversed, backward;
+    std::vector<double> a, r, tmp;
+};
+
+/** interpolateGap without allocating (real-time safe). Context is limited to
+    scratch.maxContext on each side and the order to scratch.maxOrder; gaps
+    longer than scratch.maxGap are left alone (returns false). */
+bool interpolateGap (std::span<float> x, std::int64_t start, std::int64_t end, double sampleRate, GapScratch& scratch) noexcept;
+
 /** Zero-phase (forward-backward) 2nd-order Butterworth filter of x into out. */
 void zeroPhaseHighPass (std::span<const float> x, std::span<float> out, double sampleRate, double cutoffHz);
 void zeroPhaseLowPass (std::span<const float> x, std::span<float> out, double sampleRate, double cutoffHz);
