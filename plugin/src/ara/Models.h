@@ -31,6 +31,7 @@ struct SourceData
     std::shared_ptr<const vc::AudioBuffer> audio;         // original samples, never modified
     std::shared_ptr<const vc::AnalysisResult> analysis;   // the one shared analysis pass
     std::uint64_t generation = 0;                         // bumps whenever the host changes content
+    double loadSeconds = 0.0;                             // reading + analysis + display data (reported in the UI)
 
     static constexpr int peakBucket = kPeakBucket;
     Peaks peaks;                                          // of the original
@@ -49,6 +50,7 @@ struct RenderedData
     std::shared_ptr<const vc::render::LinearGain> appliedGain;   // leveler + output gain, linear (delta listen)
     std::uint64_t sourceGeneration = 0;
     std::uint64_t renderGeneration = 0;
+    double renderSeconds = 0.0;                           // reported in the UI
 };
 
 //==============================================================================

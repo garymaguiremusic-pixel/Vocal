@@ -183,7 +183,11 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     statusLabel.setJustificationType (juce::Justification::centredRight);
     statusLabel.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (statusLabel);
-    takeView.onStatusChanged = [this] { statusLabel.setText (takeView.getStatusText(), juce::dontSendNotification); };
+    takeView.onStatusChanged = [this]
+    {
+        statusLabel.setText (takeView.getStatusText(), juce::dontSendNotification);
+        statusLabel.setTooltip (takeView.getTimingText());
+    };
 
     addAndMakeVisible (leveler);
     addAndMakeVisible (cleanup);
@@ -191,7 +195,8 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     addAndMakeVisible (output);
 
     setResizable (true, true);
-    setResizeLimits (800, 500, 3840, 2160);
+    setResizeLimits (VocalAudioProcessor::minEditorWidth, VocalAudioProcessor::minEditorHeight,
+                     VocalAudioProcessor::maxEditorWidth, VocalAudioProcessor::maxEditorHeight);
     setSize (p.editorWidth, p.editorHeight);
 
     lastARAMode = ! p.isARAMode();   // forces the first timer tick to lay out visibility

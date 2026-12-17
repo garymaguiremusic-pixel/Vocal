@@ -5,6 +5,8 @@
 
 #include "vocalcore/StateContainer.h"
 
+#include <optional>
+
 namespace vocal
 {
 VocalAudioProcessor::VocalAudioProcessor()
@@ -149,7 +151,7 @@ void VocalAudioProcessor::loadKnobValues (const vc::ABCompare::Values& values)
 {
     for (const auto& [id, val] : values)
         if (auto* p = parameters.getParameter (id))
-            p->setValueNotifyingHost (p->convertTo0to1 (val));
+            p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().getRange().clipValue (val)));
 }
 
 void VocalAudioProcessor::switchAB (vc::ABCompare::Slot slot)
@@ -311,6 +313,9 @@ void VocalAudioProcessor::timerCallback()
 void VocalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     prepareToPlayForARA (sampleRate, samplesPerBlock, getMainBusNumOutputChannels(), getProcessingPrecision());
+    preparedRate = sampleRate;
+    cpuLoad = 0.0f;
+    cpuPeak = 0.0f;
 
     const int channels = std::max ({ 1, getMainBusNumInputChannels(), getMainBusNumOutputChannels() });
     realtime.prepare (sampleRate, samplesPerBlock, channels);
@@ -364,15 +369,35 @@ bool VocalAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 void VocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    const auto start = juce::Time::getHighResolutionTicks();
     auto main = getBusBuffer (buffer, false, 0);
 
     // ARA mode: the playback renderer replaces the input with the processed take.
     if (auto* renderer = getPlaybackRenderer<PlaybackRenderer>())
         renderer->setDelta (deltaValue->load (std::memory_order_relaxed) > 0.5f);
-    if (processBlockForARA (main, isRealtime(), getPlayHead()))
-        return;
+    if (! processBlockForARA (main, isRealtime(), getPlayHead()))
+        processRealtime (buffer);
 
-    processRealtime (buffer);
+    measureCpu (start, buffer.getNumSamples());
+}
+
+void VocalAudioProcessor::measureCpu (std::int64_t startTicks, int numSamples) noexcept
+{
+    const double sr = preparedRate;
+    if (sr <= 0.0 || numSamples <= 0) return;
+    const double blockSec = numSamples / sr;
+    const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
+    const auto load = float (100.0 * used / blockSec);
+
+    const float a = float (std::min (1.0, blockSec / 1.0));   // ~1 s smoothing
+    cpuLoad.store (cpuLoad.load (std::memory_order_relaxed) + a * (load - cpuLoad.load (std::memory_order_relaxed)),
+                   std::memory_order_relaxed);
+    cpuPeakAge += blockSec;
+    if (load > cpuPeak.load (std::memory_order_relaxed) || cpuPeakAge > 2.0)
+    {
+        cpuPeak.store (load, std::memory_order_relaxed);
+        cpuPeakAge = 0.0;
+    }
 }
 
 void VocalAudioProcessor::processRealtime (juce::AudioBuffer<float>& buffer)
@@ -460,34 +485,75 @@ void VocalAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void VocalAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
     const auto unwrapped = vc::StateContainer::unwrap ({ static_cast<const std::uint8_t*> (data), (size_t) sizeInBytes });
     if (! unwrapped)
         return;   // not ours, corrupt, or from a newer version: keep current settings
 
-    const auto xml = juce::parseXML (juce::String::fromUTF8 (reinterpret_cast<const char*> (unwrapped->payload.data()),
-                                                             (int) unwrapped->payload.size()));
-    if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
+    // Saved state is never trusted. Only what we know is read: PARAM entries
+    // for parameters that exist (finite values, clamped to the range), the
+    // A/B slots and the editor size. Anything else is ignored, so a damaged
+    // file cannot put NaN into a parameter or trip JUCE's parser assertions.
+    const auto* text = reinterpret_cast<const char*> (unwrapped->payload.data());
+    const auto length = (int) unwrapped->payload.size();
+    // We only ever write ASCII: control characters or high bytes mean damage.
+    if (! std::all_of (text, text + length, [] (char c) { return c == '\n' || c == '\r' || c == '\t' || (c >= 0x20 && c < 0x7f); }))
+        return;
+    const auto xml = juce::parseXML (juce::String::fromUTF8 (text, length));
+    if (xml == nullptr || xml->getTagName() != parameters.state.getType().toString())
         return;
 
-    auto tree = juce::ValueTree::fromXml (*xml);
-    editorWidth = tree.getProperty ("editorWidth", editorWidth);
-    editorHeight = tree.getProperty ("editorHeight", editorHeight);
+    auto finiteAttribute = [] (const juce::XmlElement& e, const juce::String& name, double& out)
+    {
+        if (! e.hasAttribute (name)) return false;
+        const auto v = e.getStringAttribute (name).trim();
+        if (! v.containsOnly ("0123456789+-.eE")) return false;   // rejects "nan", "inf" and junk
+        out = v.getDoubleValue();
+        return std::isfinite (out);
+    };
+    auto clampToParameter = [this] (const juce::String& id, double v) -> std::optional<float>
+    {
+        if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (parameters.getParameter (id)))
+            return p->getNormalisableRange().getRange().clipValue ((float) v);
+        return std::nullopt;
+    };
 
-    if (auto abTree = tree.getChildWithName ("AB"); abTree.isValid())
+    double w = editorWidth, h = editorHeight;
+    finiteAttribute (*xml, "editorWidth", w);
+    finiteAttribute (*xml, "editorHeight", h);
+    editorWidth = juce::jlimit (minEditorWidth, maxEditorWidth, (int) w);
+    editorHeight = juce::jlimit (minEditorHeight, maxEditorHeight, (int) h);
+
+    juce::ValueTree tree (parameters.state.getType());
+    for (const auto* e : xml->getChildWithTagNameIterator ("PARAM"))
+    {
+        double v = 0.0;
+        const auto id = e->getStringAttribute ("id");
+        if (! finiteAttribute (*e, "value", v)) continue;   // missing or bad: the parameter keeps its default
+        if (const auto clamped = clampToParameter (id, v))
+            tree.appendChild (juce::ValueTree ("PARAM", { { "id", id }, { "value", *clamped } }), nullptr);
+    }
+
+    if (const auto* abXml = xml->getChildByName ("AB"))
     {
         for (auto slot : { vc::ABCompare::Slot::A, vc::ABCompare::Slot::B })
         {
             vc::ABCompare::Values values;
-            const auto t = abTree.getChildWithName (slot == vc::ABCompare::Slot::A ? "A" : "B");
-            for (int i = 0; i < t.getNumProperties(); ++i)
+            if (const auto* t = abXml->getChildByName (slot == vc::ABCompare::Slot::A ? "A" : "B"))
             {
-                const auto name = t.getPropertyName (i);
-                values[name.toString().toStdString()] = (float) t.getProperty (name);
+                for (int i = 0; i < t->getNumAttributes(); ++i)
+                {
+                    double v = 0.0;
+                    const auto id = t->getAttributeName (i);
+                    if (finiteAttribute (*t, id, v))
+                        if (const auto clamped = clampToParameter (id, v))
+                            values[id.toStdString()] = *clamped;
+                }
             }
             ab.setStored (slot, std::move (values));
         }
-        ab.setActive (abTree.getProperty ("active").toString() == "B" ? vc::ABCompare::Slot::B : vc::ABCompare::Slot::A);
-        tree.removeChild (abTree, nullptr);
+        ab.setActive (abXml->getStringAttribute ("active") == "B" ? vc::ABCompare::Slot::B : vc::ABCompare::Slot::A);
     }
     parameters.replaceState (tree);
 }

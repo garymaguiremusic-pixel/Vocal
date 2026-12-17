@@ -112,6 +112,7 @@ void TakeView::refreshData()
                     automaticGain = r->automaticGain;
                     processedPeaks = r->peaks;
                     processedSpectrogram = r->spectrogram;
+                    lastRenderSeconds = r->renderSeconds;
                     changed = true;
                 }
             }
@@ -156,9 +157,20 @@ void TakeView::refreshData()
         if (! preview && model != nullptr && ! model->isUpToDate()) newStatus << " | rendering...";
     }
 
-    if (newStatus != status)
+    juce::String newTiming;
+    if (analysis != nullptr && source != nullptr && source->audio != nullptr && ! preview)
+    {
+        const double seconds = (double) source->audio->numSamples() / source->audio->sampleRate;
+        newTiming << "Take " << juce::String (seconds, 1) << " s at " << juce::String (source->audio->sampleRate / 1000.0, 1) << " kHz"
+                  << " | loaded and analysed in " << juce::String (source->loadSeconds, 2) << " s"
+                  << " | last render " << juce::String (lastRenderSeconds, 2) << " s"
+                  << " | latency 0 (ARA renders ahead)";
+    }
+
+    if (newStatus != status || newTiming != timing)
     {
         status = newStatus;
+        timing = newTiming;
         if (onStatusChanged) onStatusChanged();
     }
 

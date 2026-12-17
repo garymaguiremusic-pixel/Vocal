@@ -54,3 +54,16 @@ if(VOCAL_BUILD_DEV_TOOLS)
         vocal::core juce::juce_audio_utils juce::juce_dsp juce_ara_sdk
         juce::juce_recommended_config_flags)
 endif()
+
+# Plug-in level tests (state, migration, latency, host behaviour). Like the
+# snapshot tool, a console app built from the plug-in sources.
+if(VOCAL_BUILD_TESTS)
+    juce_add_console_app(VocalPluginTests PRODUCT_NAME "VocalPluginTests")
+    target_sources(VocalPluginTests PRIVATE tests/PluginTests.cpp ${CMAKE_SOURCE_DIR}/tools/ara_library.cpp ${VOCAL_PLUGIN_SOURCES})
+    target_include_directories(VocalPluginTests PRIVATE src)
+    target_compile_definitions(VocalPluginTests PRIVATE $<TARGET_PROPERTY:VocalPlugin,COMPILE_DEFINITIONS>)
+    target_link_libraries(VocalPluginTests PRIVATE
+        vocal::core juce::juce_audio_utils juce::juce_dsp juce_ara_sdk Catch2::Catch2
+        juce::juce_recommended_config_flags)
+    add_test(NAME VocalPluginTests COMMAND VocalPluginTests)
+endif()

@@ -200,7 +200,7 @@ void RealtimeView::paintMeters (juce::Graphics& g, juce::Rectangle<int> area) co
     const float range = count > 0 ? frameAt (0).rangeDb : 12.0f;
     const bool sidechain = processor.parameters.getRawParameterValue (params::sidechainOn)->load() > 0.5f;
 
-    auto readouts = area.removeFromBottom (5 * 18 + 6);
+    auto readouts = area.removeFromBottom (6 * 18 + 6);
     auto bars = area;
     const int barW = bars.getWidth() / 5;
 
@@ -253,14 +253,15 @@ void RealtimeView::paintMeters (juce::Graphics& g, juce::Rectangle<int> area) co
     g.setFont (juce::FontOptions (12.0f));
     const double sr = processor.getSampleRate() > 0 ? processor.getSampleRate() : 48000.0;
     const int latency = processor.getReportedLatency();
-    const std::array<std::pair<juce::String, juce::String>, 5> lines { {
+    const std::array<std::pair<juce::String, juce::String>, 6> lines { {
         { "Room", m.rt60 <= 0.0f ? juce::String ("learning...") : m.rt60 < 0.2f ? juce::String ("dry") : juce::String (m.rt60, 2) + " s RT60" },
         { "Noise floor", m.noiseFloorDb <= -119.0f ? juce::String ("-") : juce::String (juce::roundToInt (m.noiseFloorDb)) + " dB" },
         { "Clicks repaired", juce::String ((int) m.clicksRepaired) },
         { "Sidechain", sidechain ? (processor.hasSidechainInput() ? (m.sidechainLufs > -60.0f ? juce::String ("following") : juce::String ("no signal"))
                                                                   : juce::String ("no input"))
                                  : juce::String ("off") },
-        { "Latency", juce::String (1000.0 * latency / sr, 1) + " ms (" + juce::String (latency) + ")" } } };
+        { "Latency", juce::String (1000.0 * latency / sr, 1) + " ms (" + juce::String (latency) + ")" },
+        { "CPU", juce::String (processor.getCpuLoadPercent(), 1) + " % (peak " + juce::String (processor.getCpuPeakPercent(), 1) + " %)" } } };
     for (const auto& [name, val] : lines)
     {
         auto row = readouts.removeFromTop (18);

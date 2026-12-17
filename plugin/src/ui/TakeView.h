@@ -70,6 +70,8 @@ public:
 
     /** One-line status for the toolbar: analysis state and event counts. */
     juce::String getStatusText() const { return status; }
+    /** Timing of the shown take (load/analysis and last render), for the status tooltip. */
+    juce::String getTimingText() const { return timing; }
     std::function<void()> onStatusChanged;
 
     void paint (juce::Graphics&) override;
@@ -148,7 +150,8 @@ private:
     const vc::AnalysisResult* plannedFor = nullptr;
     std::optional<float> roomRt60;                 // blind estimate for the status line
     std::uint64_t shownRender = 0;
-    juce::String status;
+    juce::String status, timing;
+    double lastRenderSeconds = 0.0;
 
     // View: visible sample range.
     double viewStart = 0.0, viewLength = 48000.0 * 10;

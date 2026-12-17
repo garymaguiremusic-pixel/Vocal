@@ -128,6 +128,7 @@ void SourceModel::runLoadJob (std::uint64_t generation)
     };
 
     std::unique_lock<std::mutex> lock (jobMutex);
+    const auto started = juce::Time::getMillisecondCounterHiRes();
 
     if (reader == nullptr || ! reader->isValid() || wantedGeneration.load() != generation)
         return finish (false, generation);
@@ -151,6 +152,9 @@ void SourceModel::runLoadJob (std::uint64_t generation)
         for (int c = 0; c < numChannels; ++c)
             std::copy_n (temp.getReadPointer (c), n, buffer->channels[(std::size_t) c].begin() + pos);
     }
+
+    if (const auto bad = buffer->sanitize(); bad > 0)
+        DBG ("Vocal: replaced " << (int) bad << " non-finite samples in the source audio");
 
     // The single shared analysis pass. Progress goes to the host; a content
     // change or shutdown (wantedGeneration moves on) cancels it.
@@ -178,6 +182,7 @@ void SourceModel::runLoadJob (std::uint64_t generation)
     data->audio = std::move (buffer);
     data->analysis = analysis;
     data->generation = generation;
+    data->loadSeconds = (juce::Time::getMillisecondCounterHiRes() - started) / 1000.0;
     {
         std::lock_guard<std::mutex> l (latestMutex);
         latest = std::move (data);

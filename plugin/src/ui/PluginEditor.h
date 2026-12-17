@@ -90,6 +90,8 @@ private:
     juce::Rectangle<int> headerArea, toolbarArea, viewArea;
     bool lastARAMode = false;
     bool lastDelta = false;
+    // Without one, setTooltip() on any child shows nothing in a plug-in window.
+    juce::TooltipWindow tooltipWindow { this, 600 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalAudioProcessorEditor)
 };

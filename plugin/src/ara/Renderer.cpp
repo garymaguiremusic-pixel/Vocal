@@ -11,6 +11,7 @@ std::unique_ptr<RenderedData> renderModification (const SourceData& source,
     if (source.audio == nullptr || source.analysis == nullptr)
         return nullptr;
 
+    const auto started = juce::Time::getMillisecondCounterHiRes();
     auto result = vc::render::renderTake (*source.audio, *source.analysis, edits, shouldCancel);
     if (! result)
         return nullptr;
@@ -26,6 +27,7 @@ std::unique_ptr<RenderedData> renderModification (const SourceData& source,
     out->appliedGain = std::make_shared<const vc::render::LinearGain> (vc::render::LinearGain::from (result->finalGain, edits.cleanup.outputGainDb));
     out->original = source.audio;
     out->automaticGain = std::make_shared<const vc::GainCurve> (std::move (result->automaticGain));
+    out->renderSeconds = (juce::Time::getMillisecondCounterHiRes() - started) / 1000.0;
     return out;
 }
 } // namespace vocal

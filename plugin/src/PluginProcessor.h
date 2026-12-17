@@ -60,11 +60,19 @@ public:
     vc::rt::MeterValues getRealtimeMeters() const noexcept { return realtime.meters(); }
     /** Latency reported to the host, in samples (0 in ARA mode). */
     int getReportedLatency() const noexcept { return getLatencySamples(); }
+
+    /** Share of the real-time budget spent in processBlock: time taken over
+        the block's duration, smoothed over about 1 s. Peak is the worst
+        single block in the last ~2 s. Measured on the audio thread with a
+        clock read and atomics only. */
+    float getCpuLoadPercent() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
+    float getCpuPeakPercent() const noexcept { return cpuPeak.load (std::memory_order_relaxed); }
     /** True when the sidechain input is present and enabled. */
     bool hasSidechainInput() const;
 
     /** Editor size, saved with the plug-in state. Message thread only. */
     int editorWidth = 1100, editorHeight = 680;
+    static constexpr int minEditorWidth = 800, minEditorHeight = 500, maxEditorWidth = 3840, maxEditorHeight = 2160;
 
     //==============================================================================
     // ARA session (message thread only)
@@ -142,5 +150,8 @@ private:
     float value (const params::Spec& s) const noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalAudioProcessor)
+    std::atomic<float> cpuLoad { 0.0f }, cpuPeak { 0.0f };
+    double cpuPeakAge = 0.0, preparedRate = 0.0;
+    void measureCpu (std::int64_t startTicks, int numSamples) noexcept;
 };
 } // namespace vocal
