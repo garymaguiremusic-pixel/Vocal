@@ -1,0 +1,92 @@
+name: Windows build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  PLUGINVAL_VERSION: v1.0.4
+  VST3SDK_TAG: v3.7.12_build_20
+
+jobs:
+  build:
+    name: MSVC x64 - build, unit tests, pluginval
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/*-src
+          key: deps-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Unit tests (vocalcore)
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+      - name: pluginval (strictness 10)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/Tracktion/pluginval/releases/download/$env:PLUGINVAL_VERSION/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          $vst3 = "build/plugin/VocalPlugin_artefacts/Release/VST3/Vocal.vst3"
+          ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process --timeout-ms 300000 --output-dir pluginval-logs $vst3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vocal-VST3-Windows-x64
+          path: build/plugin/VocalPlugin_artefacts/Release/VST3/
+
+      - name: Upload pluginval logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-logs
+          path: pluginval-logs/
+
+  ara-lifecycle:
+    name: ARA SDK test host (document lifecycle, archiving, rendering)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ARA SDK test host negotiates a single input bus, so this build
+      # leaves out the sidechain bus. Everything else is identical.
+      - name: Configure and build plug-in (Debug, ARA API validation on)
+        run: |
+          cmake -S . -B build-ara -G "Visual Studio 17 2022" -A x64 -DVOCAL_SIDECHAIN_BUS=OFF -DVOCAL_BUILD_TESTS=OFF
+          cmake --build build-ara --config Debug --target VocalPlugin_VST3 --parallel
+
+      - name: Build ARA test host
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:VST3SDK_TAG --recurse-submodules --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git ../vst3sdk
+          $ara = (Resolve-Path build-ara/_deps/ara_sdk-src).Path
+          git -C $ara submodule update --init --recursive --depth 1 ARA_Examples
+          cmake -S "$ara/ARA_Examples" -B ara-host -G "Visual Studio 17 2022" -A x64 -DARA_VST3_SDK_DIR="$((Resolve-Path ../vst3sdk).Path)" -DARA_SETUP_DEBUGGING=OFF
+          cmake --build ara-host --config Debug --target ARATestHost --parallel
+
+      - name: Run ARA test host (all test cases)
+        shell: pwsh
+        run: |
+          $dll = (Get-ChildItem -Recurse build-ara/plugin/VocalPlugin_artefacts/Debug/VST3 -Filter Vocal.vst3 -File | Select-Object -First 1).FullName
+          $hostExe = (Get-ChildItem -Recurse ara-host -Filter ARATestHost.exe | Select-Object -First 1).FullName
+          & $hostExe -vst3 $dll 2>&1 | Tee-Object ara-testhost.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload ARA test host log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ara-testhost-log
+          path: ara-testhost.log
