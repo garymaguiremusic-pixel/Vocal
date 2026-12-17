@@ -20,6 +20,11 @@ option(VOCAL_BUILD_TESTS  "Build the vocalcore unit tests"  ON)
 # build with this OFF. Shipping builds keep it ON (real-time rider sidechain).
 option(VOCAL_SIDECHAIN_BUS "Declare the sidechain input bus" ON)
 
+# At the top level, so `ctest` in the build directory finds every test.
+if(VOCAL_BUILD_TESTS)
+    enable_testing()
+endif()
+
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 

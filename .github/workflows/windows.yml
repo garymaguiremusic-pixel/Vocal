@@ -29,8 +29,20 @@ jobs:
       - name: Build (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Unit tests (vocalcore)
-        run: ctest --test-dir build --build-config Release --output-on-failure
+      - name: Unit tests (vocalcore and plug-in)
+        run: ctest --test-dir build --build-config Release --output-on-failure --no-tests=error
+
+      - name: Benchmark (analysis, render, real-time CPU, latency)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse build -Filter vocal_bench.exe | Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1).FullName
+          & $exe 60 | Tee-Object benchmark.txt
+
+      - name: Upload benchmark
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark
+          path: benchmark.txt
 
       - name: pluginval (strictness 10)
         shell: pwsh
