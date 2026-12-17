@@ -97,7 +97,7 @@ jobs:
           mkdir out
           cp installer-out/*.exe out/
           (cd build/plugin/VocalPlugin_artefacts/Release/VST3 && 7z a -tzip "$GITHUB_WORKSPACE/out/Vocal-VST3-ARA-Windows-x64-build-${GITHUB_SHA::7}.zip" "Vocal.vst3" '-xr!*.pdb' > /dev/null)
-          cp installer/DAW_SETUP.txt out/
+          cp installer/DAW_SETUP.txt docs/Vocal-Manual.pdf out/
           echo "${GITHUB_SHA}" > out/COMMIT.txt
           cd out
           git init -q -b builds-windows

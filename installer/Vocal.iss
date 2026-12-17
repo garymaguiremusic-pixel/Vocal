@@ -57,7 +57,7 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
 Name: "plugin"; Description: "Vocal VST3 plug-in (includes ARA 2 for Studio One, Cubase, REAPER, Cakewalk; real-time insert in all other VST3 hosts)"; Types: full custom; Flags: fixed
-Name: "guide"; Description: "DAW setup guide"; Types: full
+Name: "guide"; Description: "User manual (PDF) and DAW setup guide"; Types: full
 
 [InstallDelete]
 ; Remove any older copy first, so no stale files stay inside the bundle.
@@ -68,11 +68,17 @@ Type: filesandordirs; Name: "{commoncf64}\VST3\Vocal.vst3"
 ; standard folder every VST3 host scans: C:\Program Files\Common Files\VST3
 Source: "{#PluginDir}\*"; DestDir: "{commoncf64}\VST3\Vocal.vst3"; Components: plugin; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "DAW_SETUP.txt"; DestDir: "{app}"; Components: guide; Flags: ignoreversion isreadme
+Source: "..\docs\Vocal-Manual.pdf"; DestDir: "{app}"; Components: guide; Flags: ignoreversion
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Vocal.vst3"
 Type: dirifempty; Name: "{app}"
 Type: dirifempty; Name: "{commonpf64}\{#CompanyName}"
 
+[Icons]
+Name: "{commonprograms}\Vocal\Vocal User Manual"; Filename: "{app}\Vocal-Manual.pdf"; Components: guide
+Name: "{commonprograms}\Vocal\Uninstall Vocal"; Filename: "{uninstallexe}"
+
 [Run]
+Filename: "{app}\Vocal-Manual.pdf"; Description: "Open the user manual"; Components: guide; Flags: postinstall shellexec skipifsilent
 Filename: "{app}\DAW_SETUP.txt"; Description: "Open the DAW setup guide"; Components: guide; Flags: postinstall shellexec skipifsilent unchecked

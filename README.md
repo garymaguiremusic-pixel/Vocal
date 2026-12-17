@@ -143,6 +143,8 @@ ARA test host, then commits the build to the **`builds-windows`** branch:
   Windows Settings > Apps.
 - **`Vocal-VST3-ARA-Windows-x64-build-<commit>.zip`:** the same plug-in
   without an installer. Unzip `Vocal.vst3` into that folder.
+- **`Vocal-Manual.pdf`:** the user manual (also in [docs/](docs/Vocal-Manual.pdf)
+  and installed with the plug-in, under Start > Vocal).
 - **`DAW_SETUP.txt`:** how to load it in Studio One, Cubase/Nuendo, REAPER,
   Cakewalk and other hosts.
 
