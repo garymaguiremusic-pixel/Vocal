@@ -1,5 +1,7 @@
 #pragma once
 
+#include "level/GainCurve.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -39,6 +41,7 @@ struct EditDocument
 {
     LevelerSettings leveler;
     CleanupSettings cleanup;
+    std::vector<CurveOverride> gainOverrides;   // drawn and locked gain, non-overlapping, sorted
 
     bool operator== (const EditDocument&) const = default;
 

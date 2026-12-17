@@ -7,6 +7,7 @@ namespace
 {
     constexpr std::uint32_t kSectionLeveler = 1;
     constexpr std::uint32_t kSectionCleanup = 2;
+    constexpr std::uint32_t kSectionGainOverrides = 3;
     constexpr std::uint32_t kSectionEnd = 0xFFFFFFFF;
 
     // Each section is tag | u32 byte length | body, so readers can skip
@@ -41,6 +42,18 @@ std::vector<std::uint8_t> EditDocument::serialize() const
         s.f32 (cleanup.clickInWordsPercent);
         s.f32 (cleanup.clickBetweenPercent);
         s.f32 (cleanup.outputGainDb);
+    });
+    writeSection (w, kSectionGainOverrides, [this] (BinaryWriter& s)
+    {
+        s.u32 (static_cast<std::uint32_t> (gainOverrides.size()));
+        for (const auto& o : gainOverrides)
+        {
+            s.i64 (o.start);
+            s.u32 (static_cast<std::uint32_t> (o.hopSamples));
+            s.boolean (o.locked);
+            s.u32 (static_cast<std::uint32_t> (o.gainDb.size()));
+            for (float g : o.gainDb) s.f32 (g);
+        }
     });
     w.u32 (kSectionEnd);
     return std::move (w.bytes);
@@ -79,6 +92,23 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                 doc.cleanup.clickBetweenPercent = s.f32();
                 doc.cleanup.outputGainDb = s.f32();
                 break;
+            case kSectionGainOverrides:
+            {
+                const auto count = s.u32();
+                for (std::uint32_t i = 0; i < count && s.ok(); ++i)
+                {
+                    CurveOverride o;
+                    o.start = s.i64();
+                    o.hopSamples = static_cast<int> (s.u32());
+                    o.locked = s.boolean();
+                    const auto numValues = s.u32();
+                    if (! s.ok() || numValues > (1u << 26) || o.hopSamples <= 0) return std::nullopt;
+                    o.gainDb.resize (numValues);
+                    for (auto& g : o.gainDb) g = s.f32();
+                    doc.gainOverrides.push_back (std::move (o));
+                }
+                break;
+            }
             default:
                 break; // unknown section: skip
         }
