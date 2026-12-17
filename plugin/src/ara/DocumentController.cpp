@@ -5,6 +5,12 @@
 
 namespace vocal
 {
+DocumentController::DocumentController (const ARA::PlugIn::PlugInEntry* entry,
+                                        const ARA::ARADocumentControllerHostInstance* instance)
+    : juce::ARADocumentControllerSpecialisation (entry, instance)
+{
+}
+
 DocumentController::~DocumentController()
 {
     stopTimer();

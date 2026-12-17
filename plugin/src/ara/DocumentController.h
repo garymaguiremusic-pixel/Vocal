@@ -25,7 +25,10 @@ class DocumentController final : public juce::ARADocumentControllerSpecialisatio
                                  private juce::Timer
 {
 public:
-    using juce::ARADocumentControllerSpecialisation::ARADocumentControllerSpecialisation;
+    // Out of line: MSVC cannot instantiate an inline constructor here, because
+    // juce::Timer's TimerThread is only complete inside JUCE's own sources.
+    DocumentController (const ARA::PlugIn::PlugInEntry* entry,
+                        const ARA::ARADocumentControllerHostInstance* instance);
     ~DocumentController() override;
 
     ProcessingLock processingLock;
@@ -79,5 +82,6 @@ private:
     std::map<std::uint64_t, std::weak_ptr<ModificationModel>> takes;   // every take ever created, by id
 
     Engine engine;   // declared after the base: destroyed (and joined) before ARA objects go away
+    JUCE_DECLARE_NON_COPYABLE (DocumentController)
 };
 } // namespace vocal
