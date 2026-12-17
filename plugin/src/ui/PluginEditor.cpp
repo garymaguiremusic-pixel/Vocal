@@ -20,6 +20,8 @@ ParamKnob::ParamKnob (juce::AudioProcessorValueTreeState& state, const params::S
 void ParamKnob::resized()
 {
     auto r = getLocalBounds();
+    // Text scales with the knob so all twelve labels fit at the smallest size.
+    label.setFont (juce::FontOptions (juce::jlimit (10.0f, 14.0f, (float) r.getWidth() / 5.0f)));
     label.setBounds (r.removeFromTop (juce::jmax (16, r.getHeight() / 7)));
     knob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, r.getWidth(), juce::jmax (16, r.getHeight() / 7));
     knob.setBounds (r);
@@ -49,7 +51,7 @@ void KnobGroup::resized()
     if (knobs.empty()) return;
     const int w = r.getWidth() / (int) knobs.size();
     for (auto& k : knobs)
-        k->setBounds (r.removeFromLeft (w).reduced (4, 0));
+        k->setBounds (r.removeFromLeft (w).reduced (2, 0));
 }
 
 //==============================================================================
@@ -61,6 +63,7 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
       leveler ("Leveler", p.parameters, { &params::target, &params::range, &params::speed, &params::preserve }),
       cleanup ("Clean-up", p.parameters, { &params::breathGain, &params::sibilanceGain, &params::plosiveAmount,
                                            &params::clickInWords, &params::clickBetween }),
+      restore ("Restore", p.parameters, { &params::dereverb, &params::isolation }),
       output ("Output", p.parameters, { &params::outputGain })
 {
     setLookAndFeel (&lookAndFeel);
@@ -133,6 +136,7 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
 
     addAndMakeVisible (leveler);
     addAndMakeVisible (cleanup);
+    addAndMakeVisible (restore);
     addAndMakeVisible (output);
 
     setResizable (true, true);
@@ -232,11 +236,13 @@ void VocalAudioProcessorEditor::resized()
     statusLabel.setBounds (headerArea.reduced (14, 0).withTrimmedLeft (130).withTrimmedRight (70));
     takeView.setBounds (viewArea);
 
-    const int total = leveler.numKnobs() + cleanup.numKnobs() + output.numKnobs();
-    const int unit = (knobs.getWidth() - 20) / total;
+    const int total = leveler.numKnobs() + cleanup.numKnobs() + restore.numKnobs() + output.numKnobs();
+    const int unit = (knobs.getWidth() - 30) / total;
     leveler.setBounds (knobs.removeFromLeft (unit * leveler.numKnobs()));
     knobs.removeFromLeft (10);
     cleanup.setBounds (knobs.removeFromLeft (unit * cleanup.numKnobs()));
+    knobs.removeFromLeft (10);
+    restore.setBounds (knobs.removeFromLeft (unit * restore.numKnobs()));
     knobs.removeFromLeft (10);
     output.setBounds (knobs);
 

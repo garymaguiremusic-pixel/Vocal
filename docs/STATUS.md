@@ -260,3 +260,66 @@ See [PLAN.md](PLAN.md).
 - Fixed a start-up race in the SnapshotSlot stress test: it flaked once
   under load with 0 reads.
 - pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.
+
+## M6: De-reverb and vocal isolation (done)
+
+**Built**
+- `core/restore`: STFT 1024/256 at 48 kHz (~21 ms, 75 % overlap,
+  sqrt-Hann). Gains are estimated from the mono mix and applied to every
+  channel, so the stereo image is kept.
+  - **Blind RT60:** free decays are found in the analysis level track (peak,
+    then a falling run until the next onset). The −5 to −30 dB part is
+    fitted, and the take's estimate is the median decay.
+  - **De-reverb:** Habets' recursive reverberant-PSD model, with κ set for a
+    direct-to-reverberant ratio of about 0 dB (it can't be measured blind).
+    The late part (after 50 ms) is removed by power subtraction:
+    gain = √(1 − μ·late/|X|²), μ = 1 + amount, floor −24 dB × amount.
+  - **Isolation:**
+    - **Noise estimate:** a noise PSD from the frames outside voice
+      activity, tracked by minimum statistics (1.5 s, 8 sub-windows).
+    - **Gain:** decision-directed Wiener, floor −24 dB × amount.
+    - **Between phrases:** a further smoothed reduction of up to −12 dB.
+      Activity is widened by 40 ms before and 60 ms after each phrase, so
+      onsets and endings are kept.
+  - **Smoothing:** frequency smoothing only fills holes and never lowers a
+    peak. A plain 3-tap average cost harmonics 5 dB; the tests found it.
+    Gain falls by at most 3 dB per frame.
+  - **Mask interface:** `MaskEstimator` lets a learned mask (trained only on
+    commercially licensed data) replace the DSP estimator.
+  - **Settings:** saved as edit-document section 6. At 0 % the processing
+    is skipped and the audio is bit-identical.
+- **Render order:** restore → event clean-up → spectral edits → leveler →
+  output.
+- **Analysis v2:** the noise-floor cap (median − 20 dB) no longer drops below
+  the 5th percentile. Before, a steady noise bed that filled half the take
+  read as voice activity everywhere. The algorithm version bump invalidates
+  cached v1 analyses.
+- **Plug-in:**
+  - De-reverb and Isolate knobs in a Restore group (0–100 %, 1 % steps,
+    wheel).
+  - The status line shows the estimated room RT60, or "room: dry".
+  - Knob label and value text now scale with knob size, so all twelve
+    fit at 800×500.
+
+**Tested** (56 test cases)
+- **RT60 estimate** on synthetic rooms: 0.4 s → 0.41, 0.8 → 0.78,
+  1.2 → 1.08. A dry take reads under 0.2 s or gives no estimate.
+- **De-reverb at 100 %** (room RT60 0.8 s):
+  - Tails 0.15–0.6 s after each phrase drop 8–13 dB.
+  - The measured RT60 drops from 0.84 to 0.30 s.
+  - The sung part keeps its level within 3 dB.
+  - SNR against the dry take plus early reflections improves by 1 dB. This
+    is the limit of magnitude-domain suppression under steady notes: the
+    reverb shares the harmonics' bins with scrambled phase. It is
+    documented in the test.
+- **Isolation at 100 %** (noise at −48 dBFS):
+  - Noise between phrases drops 35 dB.
+  - SNR against the clean take rises from 19.5 to 27.4 dB.
+  - Voice level is within 1.5 dB.
+  - No clicks on re-analysis.
+- **Reconstruction:** at 0 % the output is bit-identical. A unity custom
+  mask reconstructs to within 1e-5; a 0.5 mask gives exactly −6 dB on both
+  channels. Cancellation works. Settings round-trip.
+- **Speed:** a 61 s stereo take renders in 0.91 s with restoration and
+  0.06 s without. Analysis takes 1.7 s, single-threaded, Release build.
+- pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.

@@ -95,6 +95,12 @@ vc::CleanupSettings VocalAudioProcessor::cleanupFromParams() const
              v (params::clickInWords), v (params::clickBetween), v (params::outputGain) };
 }
 
+vc::RestoreSettings VocalAudioProcessor::restoreFromParams() const
+{
+    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    return { v (params::dereverb), v (params::isolation) };
+}
+
 void VocalAudioProcessor::loadParamsFrom (const vc::EditDocument& doc)
 {
     auto set = [this] (const params::Spec& s, float value)
@@ -112,8 +118,11 @@ void VocalAudioProcessor::loadParamsFrom (const vc::EditDocument& doc)
     set (params::clickInWords, doc.cleanup.clickInWordsPercent);
     set (params::clickBetween, doc.cleanup.clickBetweenPercent);
     set (params::outputGain, doc.cleanup.outputGainDb);
+    set (params::dereverb, doc.restore.dereverbPercent);
+    set (params::isolation, doc.restore.isolationPercent);
     appliedLeveler = doc.leveler;
     appliedCleanup = doc.cleanup;
+    appliedRestore = doc.restore;
 }
 
 void VocalAudioProcessor::timerCallback()
@@ -134,16 +143,19 @@ void VocalAudioProcessor::timerCallback()
     // Knobs moved: write the new settings into every target take.
     const auto lev = levelerFromParams();
     const auto cln = cleanupFromParams();
-    if (lev == appliedLeveler && cln == appliedCleanup)
+    const auto rst = restoreFromParams();
+    if (lev == appliedLeveler && cln == appliedCleanup && rst == appliedRestore)
         return;
     appliedLeveler = lev;
     appliedCleanup = cln;
+    appliedRestore = rst;
 
     for (auto& model : getTargetModels())
     {
         auto doc = model->getEdits();
         doc.leveler = lev;
         doc.cleanup = cln;
+        doc.restore = rst;
         model->setEdits (doc);
     }
 }

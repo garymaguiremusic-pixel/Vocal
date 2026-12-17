@@ -4,6 +4,7 @@
 
 #include "../ara/Renderer.h"
 #include "vocalcore/level/Leveler.h"
+#include "vocalcore/restore/Restoration.h"
 
 namespace vocal
 {
@@ -67,6 +68,8 @@ void TakeView::renderPreview()
 void TakeView::replan()
 {
     const auto* analysis = source != nullptr ? source->analysis.get() : nullptr;
+    if (analysis != plannedFor)
+        roomRt60 = analysis != nullptr ? vc::restore::estimateRt60 (*analysis) : std::nullopt;
     plannedFor = analysis;
     planned = analysis != nullptr ? vc::cleanup::plan (*analysis, edits) : std::vector<vc::cleanup::PlannedEvent> {};
     if (hovered >= (int) planned.size()) hovered = -1;
@@ -145,6 +148,9 @@ void TakeView::refreshData()
                   + count (0, "breaths") + ", " + count (1, "sibilants") + ", "
                   + count (2, "plosives") + ", " + count (3, "clicks") + " | "
                   + juce::String (analysis->integratedLufs, 1) + " LUFS in";
+        if (roomRt60)
+            newStatus << (*roomRt60 < 0.2f ? juce::String (" | room: dry")
+                                           : " | room RT60 ~" + juce::String (*roomRt60, 1) + " s");
         if (! edits.spectralEdits.empty())
             newStatus << " | " << (int) edits.spectralEdits.size() << " spectral edits";
         if (! preview && model != nullptr && ! model->isUpToDate()) newStatus << " | rendering...";

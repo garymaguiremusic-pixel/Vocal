@@ -71,12 +71,14 @@ private:
 
     vc::LevelerSettings levelerFromParams() const;
     vc::CleanupSettings cleanupFromParams() const;
+    vc::RestoreSettings restoreFromParams() const;
     void loadParamsFrom (const vc::EditDocument&);
 
     std::vector<std::weak_ptr<ModificationModel>> selectedModels;
     std::weak_ptr<ModificationModel> lastCurrent;
     vc::LevelerSettings appliedLeveler;
     vc::CleanupSettings appliedCleanup;
+    vc::RestoreSettings appliedRestore;
 
     void processRealtime (juce::AudioBuffer<float>& main);
 

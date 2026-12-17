@@ -63,6 +63,16 @@ modules don't catch.
 | Plosive | High-pass on the pop only: cutoff 60–180 Hz, zero-phase, faded in and out |
 | Word Click / Gap Click | Sensitivity for mouth clicks inside words / between phrases. 0 % repairs none. Repair is by linear-prediction interpolation |
 
+### Restore
+| Knob | What it does |
+|---|---|
+| De-reverb | Suppresses late room reverb (after ~50 ms) using the take's own reverb time, estimated blind and shown in the status line. Early reflections stay, so the voice keeps its body |
+| Isolate | Reduces steady background noise (Wiener-style, noise learned from the gaps) and turns down bleed and noise between phrases (up to −12 dB, opening 40 ms ahead of each phrase) |
+
+Both default to 0 %, which leaves the audio untouched. They are classical
+DSP: no trained model, nothing to license. A learned mask can be added
+behind the same interface later (see docs/PLAN.md §4).
+
 ## Building on Windows
 
 Requirements:

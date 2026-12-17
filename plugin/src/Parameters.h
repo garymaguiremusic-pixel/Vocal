@@ -27,14 +27,18 @@ inline constexpr Spec plosiveAmount { "plosive",      "Plosive Removal",     0.0
 inline constexpr Spec clickInWords  { "clickWords",   "De-click (Words)",    0.0f,100.0f,  40.0f, "%", "Word Click" };
 inline constexpr Spec clickBetween  { "clickGaps",    "De-click (Gaps)",     0.0f,100.0f,  70.0f, "%", "Gap Click" };
 // Output
+inline constexpr Spec dereverb      { "dereverb",     "De-reverb",           0.0f,100.0f,   0.0f, "%", "De-reverb" };
+inline constexpr Spec isolation     { "isolation",    "Isolation",           0.0f,100.0f,   0.0f, "%", "Isolate" };
+
 inline constexpr Spec outputGain    { "output",       "Output",            -24.0f, 24.0f,   0.0f, "dB", "Output" };
 
 inline constexpr const char* deltaListen = "delta";
 inline constexpr const char* sidechainOn = "sidechain";
 
-inline constexpr std::array<const Spec*, 10> all {
+inline constexpr std::array<const Spec*, 12> all {
     &target, &range, &speed, &preserve,
     &breathGain, &sibilanceGain, &plosiveAmount, &clickInWords, &clickBetween,
+    &dereverb, &isolation,
     &outputGain };
 
 inline constexpr float kStep = 1.0f;

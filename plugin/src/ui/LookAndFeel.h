@@ -55,5 +55,14 @@ public:
         g.setColour (colours::text);
         g.drawLine ({ centre.getPointOnCircumference (knobR * 0.3f, angle), tip }, line * 0.8f);
     }
+
+    /** Knob value boxes shrink their text with the knob, so values like
+        "-18 LUFS" fit at the smallest window size. */
+    juce::Font getLabelFont (juce::Label& label) override
+    {
+        if (dynamic_cast<juce::Slider*> (label.getParentComponent()) != nullptr && label.getWidth() > 0)
+            return juce::Font (juce::FontOptions (juce::jlimit (10.0f, 15.0f, (float) label.getWidth() / 5.0f)));
+        return juce::LookAndFeel_V4::getLabelFont (label);
+    }
 };
 } // namespace vocal

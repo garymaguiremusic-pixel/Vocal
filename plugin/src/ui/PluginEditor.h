@@ -73,7 +73,7 @@ private:
     StepKnob reduceSlider;   // dB for new attenuate selections: 1 dB steps, wheel = 1 step
     juce::Label statusLabel;
 
-    KnobGroup leveler, cleanup, output;
+    KnobGroup leveler, cleanup, restore, output;
     juce::Rectangle<int> headerArea, toolbarArea, viewArea;
     bool lastARAMode = false;
 

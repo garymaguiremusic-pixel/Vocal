@@ -144,6 +144,7 @@ private:
     vc::EditDocument edits;
     std::vector<vc::cleanup::PlannedEvent> planned;
     const vc::AnalysisResult* plannedFor = nullptr;
+    std::optional<float> roomRt60;                 // blind estimate for the status line
     std::uint64_t shownRender = 0;
     juce::String status;
 
