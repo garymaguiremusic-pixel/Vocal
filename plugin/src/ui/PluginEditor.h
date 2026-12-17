@@ -51,18 +51,26 @@ public:
     /** Shows or hides the take editor for the current mode (ARA / real-time). */
     void refreshMode();
 
+    /** Switches the take view between the gain lane and the spectral editor. */
+    void selectLane (TakeView::Lane l);
+
 private:
     bool showsTakeView() const { return processor.isARAMode() || takeView.hasPreview(); }
 
     void timerCallback() override;
 
     void selectTool (TakeView::Tool t);
+    void layoutToolbar();
 
     VocalAudioProcessor& processor;
     VocalLookAndFeel lookAndFeel;
 
     TakeView takeView;
+    juce::TextButton gainLaneButton { "Gain" }, spectralLaneButton { "Spectral" };
     juce::TextButton drawButton { "Draw" }, lockButton { "Lock" }, resetButton { "Reset" }, fitButton { "Fit" };
+    juce::TextButton brushButton { "Brush" }, lassoButton { "Lasso" }, eraseButton { "Erase" };
+    juce::TextButton attenuateButton { "Attenuate" }, interpolateButton { "Interpolate" }, afterButton { "After" };
+    StepKnob reduceSlider;   // dB for new attenuate selections: 1 dB steps, wheel = 1 step
     juce::Label statusLabel;
 
     KnobGroup leveler, cleanup, output;

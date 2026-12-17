@@ -66,21 +66,59 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     setLookAndFeel (&lookAndFeel);
 
     addAndMakeVisible (takeView);
-    for (auto* b : { &drawButton, &lockButton, &resetButton })
+    auto styleToggle = [this] (juce::TextButton& b, int group)
     {
-        b->setClickingTogglesState (true);
-        b->setRadioGroupId (1001);
-        b->setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (0.3f));
-        b->setColour (juce::TextButton::buttonColourId, colours::panel.brighter (0.08f));
-        addAndMakeVisible (*b);
-    }
+        b.setClickingTogglesState (true);
+        if (group != 0) b.setRadioGroupId (group);
+        b.setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (0.3f));
+        b.setColour (juce::TextButton::buttonColourId, colours::panel.brighter (0.08f));
+        addAndMakeVisible (b);
+    };
+    styleToggle (gainLaneButton, 1000);
+    styleToggle (spectralLaneButton, 1000);
+    gainLaneButton.setTooltip ("Leveler gain curve and waveform");
+    spectralLaneButton.setTooltip ("Spectral editor: paint or lasso noises (coughs, squeaks, buzz) and remove them");
+    gainLaneButton.onClick = [this] { if (gainLaneButton.getToggleState()) selectLane (TakeView::Lane::Gain); };
+    spectralLaneButton.onClick = [this] { if (spectralLaneButton.getToggleState()) selectLane (TakeView::Lane::Spectral); };
+    gainLaneButton.setToggleState (true, juce::dontSendNotification);
+
+    for (auto* b : { &drawButton, &lockButton, &resetButton, &brushButton, &lassoButton, &eraseButton })
+        styleToggle (*b, 1001);
     drawButton.setTooltip ("Draw gain: drag on the take (height = dB)");
     lockButton.setTooltip ("Lock: drag across a span to freeze its current gain");
     resetButton.setTooltip ("Reset: drag across a span to return it to automatic levelling");
+    brushButton.setTooltip ("Brush: paint a spectral selection");
+    lassoButton.setTooltip ("Lasso: draw round a spectral selection");
+    eraseButton.setTooltip ("Erase: paint to remove parts of selections");
     drawButton.onClick  = [this] { selectTool (TakeView::Tool::Draw); };
     lockButton.onClick  = [this] { selectTool (TakeView::Tool::Lock); };
     resetButton.onClick = [this] { selectTool (TakeView::Tool::Reset); };
+    brushButton.onClick = [this] { selectTool (TakeView::Tool::Brush); };
+    lassoButton.onClick = [this] { selectTool (TakeView::Tool::Lasso); };
+    eraseButton.onClick = [this] { selectTool (TakeView::Tool::Erase); };
     drawButton.setToggleState (true, juce::dontSendNotification);
+
+    styleToggle (attenuateButton, 1002);
+    styleToggle (interpolateButton, 1002);
+    attenuateButton.setTooltip ("New selections are turned down by the amount on the right");
+    interpolateButton.setTooltip ("New selections are rebuilt from the audio just before and after them");
+    attenuateButton.onClick = [this] { takeView.setSpectralAction (vc::SpectralAction::Attenuate); reduceSlider.setEnabled (true); };
+    interpolateButton.onClick = [this] { takeView.setSpectralAction (vc::SpectralAction::Interpolate); reduceSlider.setEnabled (false); };
+    attenuateButton.setToggleState (true, juce::dontSendNotification);
+
+    reduceSlider.setSliderStyle (juce::Slider::LinearBar);
+    reduceSlider.setRange (-96.0, 0.0, StepKnob::kStep);
+    reduceSlider.setValue (takeView.getSpectralGainDb(), juce::dontSendNotification);
+    reduceSlider.setTextValueSuffix (" dB");
+    reduceSlider.setDoubleClickReturnValue (true, -24.0);
+    reduceSlider.setTooltip ("Attenuation for new selections (1 dB steps; mouse wheel moves one step)");
+    reduceSlider.setColour (juce::Slider::trackColourId, colours::warning.withAlpha (0.5f));
+    reduceSlider.onValueChange = [this] { takeView.setSpectralGainDb ((float) reduceSlider.getValue()); };
+    addAndMakeVisible (reduceSlider);
+
+    styleToggle (afterButton, 0);
+    afterButton.setTooltip ("Show the processed spectrogram instead of the original");
+    afterButton.onClick = [this] { takeView.setShowProcessedSpectrum (afterButton.getToggleState()); };
 
     fitButton.setTooltip ("Zoom to fit (or double-click the take)");
     fitButton.onClick = [this] { takeView.zoomToFit(); };
@@ -89,6 +127,7 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
 
     statusLabel.setColour (juce::Label::textColourId, colours::dimText);
     statusLabel.setJustificationType (juce::Justification::centredRight);
+    statusLabel.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (statusLabel);
     takeView.onStatusChanged = [this] { statusLabel.setText (takeView.getStatusText(), juce::dontSendNotification); };
 
@@ -122,7 +161,7 @@ void VocalAudioProcessorEditor::paint (juce::Graphics& g)
     const bool ara = showsTakeView();
     g.setFont (juce::FontOptions (13.0f));
     g.setColour (ara ? colours::accent : colours::warning);
-    g.drawText (ara ? "ARA MODE - whole-take analysis" : "REAL-TIME MODE", h, juce::Justification::centred);
+    g.drawText (ara ? "ARA" : "REAL-TIME MODE", h.withTrimmedLeft (90), ara ? juce::Justification::centredLeft : juce::Justification::centred);
     g.setColour (colours::dimText);
     g.drawText ("v" VOCAL_VERSION_STRING, h, juce::Justification::centredRight);
 
@@ -141,6 +180,40 @@ void VocalAudioProcessorEditor::selectTool (TakeView::Tool t)
     takeView.setTool (t);
 }
 
+void VocalAudioProcessorEditor::selectLane (TakeView::Lane l)
+{
+    takeView.setLane (l);
+    (l == TakeView::Lane::Gain ? gainLaneButton : spectralLaneButton).setToggleState (true, juce::dontSendNotification);
+    (l == TakeView::Lane::Gain ? drawButton : brushButton).setToggleState (true, juce::dontSendNotification);
+    refreshMode();
+    layoutToolbar();
+}
+
+void VocalAudioProcessorEditor::layoutToolbar()
+{
+    auto tb = toolbarArea;
+    gainLaneButton.setBounds (tb.removeFromLeft (60).reduced (2, 2));
+    spectralLaneButton.setBounds (tb.removeFromLeft (72).reduced (2, 2));
+    tb.removeFromLeft (10);
+
+    const bool spectral = takeView.getLane() == TakeView::Lane::Spectral;
+    for (auto* b : spectral ? std::initializer_list<juce::TextButton*> { &brushButton, &lassoButton, &eraseButton }
+                            : std::initializer_list<juce::TextButton*> { &drawButton, &lockButton, &resetButton })
+        b->setBounds (tb.removeFromLeft (58).reduced (2, 2));
+    tb.removeFromLeft (10);
+    fitButton.setBounds (tb.removeFromLeft (44).reduced (2, 2));
+
+    if (spectral)
+    {
+        tb.removeFromLeft (10);
+        attenuateButton.setBounds (tb.removeFromLeft (80).reduced (2, 2));
+        interpolateButton.setBounds (tb.removeFromLeft (86).reduced (2, 2));
+        reduceSlider.setBounds (tb.removeFromLeft (juce::jlimit (70, 140, tb.getWidth() - 60)).reduced (2, 3));
+        tb.removeFromLeft (6);
+        afterButton.setBounds (tb.removeFromLeft (52).reduced (2, 2));
+    }
+}
+
 void VocalAudioProcessorEditor::resized()
 {
     auto r = getLocalBounds();
@@ -155,12 +228,8 @@ void VocalAudioProcessorEditor::resized()
     r.removeFromTop (6);
     viewArea = r;
 
-    auto tb = toolbarArea;
-    for (auto* b : { &drawButton, &lockButton, &resetButton })
-        b->setBounds (tb.removeFromLeft (64).reduced (2, 2));
-    tb.removeFromLeft (10);
-    fitButton.setBounds (tb.removeFromLeft (48).reduced (2, 2));
-    statusLabel.setBounds (tb);
+    layoutToolbar();
+    statusLabel.setBounds (headerArea.reduced (14, 0).withTrimmedLeft (130).withTrimmedRight (70));
     takeView.setBounds (viewArea);
 
     const int total = leveler.numKnobs() + cleanup.numKnobs() + output.numKnobs();
@@ -183,9 +252,16 @@ void VocalAudioProcessorEditor::timerCallback()
 void VocalAudioProcessorEditor::refreshMode()
 {
     const bool ara = showsTakeView();
-    for (juce::Component* c : { (juce::Component*) &takeView, (juce::Component*) &drawButton, (juce::Component*) &lockButton,
-                                (juce::Component*) &resetButton, (juce::Component*) &fitButton })
+    const bool spectral = takeView.getLane() == TakeView::Lane::Spectral;
+    for (juce::Component* c : { (juce::Component*) &takeView, (juce::Component*) &gainLaneButton, (juce::Component*) &spectralLaneButton,
+                                (juce::Component*) &fitButton, (juce::Component*) &statusLabel })
         c->setVisible (ara);
+    for (juce::Component* c : { (juce::Component*) &drawButton, (juce::Component*) &lockButton, (juce::Component*) &resetButton })
+        c->setVisible (ara && ! spectral);
+    for (juce::Component* c : { (juce::Component*) &brushButton, (juce::Component*) &lassoButton, (juce::Component*) &eraseButton,
+                                (juce::Component*) &attenuateButton, (juce::Component*) &interpolateButton,
+                                (juce::Component*) &reduceSlider, (juce::Component*) &afterButton })
+        c->setVisible (ara && spectral);
 
     if (ara != lastARAMode)
     {

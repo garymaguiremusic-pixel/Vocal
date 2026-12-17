@@ -21,18 +21,42 @@ namespace vocal
       Draw tool   drag to paint gain (vertical position = dB)
       Lock tool   drag across a span to freeze its current gain
       Reset tool  drag across a span to return it to automatic
-      wheel       scroll in time; Ctrl/Cmd + wheel zooms around the mouse
-      double-click (empty area) zoom to fit */
+
+    Spectral lane (spectrogram, log frequency):
+      Brush tool  paint a selection; Lasso tool  draw round one
+      Erase tool  paint to remove selected cells
+      Each new selection gets the current action (attenuate by N dB, or
+      interpolate from the surrounding audio).
+      right-click a selection   action, reduction presets, delete
+      wheel over a selection    reduction in 1 dB steps
+
+    Both lanes: wheel scrolls in time; Ctrl/Cmd + wheel zooms around the
+    mouse; double-click (empty area) zooms to fit. */
 class TakeView final : public juce::Component,
                        private juce::Timer
 {
 public:
-    enum class Tool { Draw, Lock, Reset };
+    enum class Lane { Gain, Spectral };
+    enum class Tool { Draw, Lock, Reset, Brush, Lasso, Erase };
 
     explicit TakeView (VocalAudioProcessor& processor);
 
     void setTool (Tool t) { tool = t; repaint(); }
     Tool getTool() const noexcept { return tool; }
+    void setLane (Lane l);
+    Lane getLane() const noexcept { return lane; }
+
+    /** What the next spectral selection does. */
+    void setSpectralAction (vc::SpectralAction a) { newAction = a; }
+    void setSpectralGainDb (float db) { newGainDb = db; }
+    vc::SpectralAction getSpectralAction() const noexcept { return newAction; }
+    float getSpectralGainDb() const noexcept { return newGainDb; }
+    /** Show the processed spectrogram instead of the original. */
+    void setShowProcessedSpectrum (bool b) { showProcessed = b; specKey = {}; repaint(); }
+    std::function<void()> onSpectralSettingsChanged;   // a selection's action/gain was changed by the user
+
+    /** Simulate a finished brush or lasso gesture (screenshots, UI tests). */
+    void addSpectralSelectionForPreview (Tool tool, const std::vector<vc::spectral::TFPoint>& points, float radiusPx = kBrushRadiusPx);
     void zoomToFit();
 
     /** Development preview (screenshots, UI tests): show this take instead of
@@ -60,6 +84,7 @@ public:
 
     static constexpr float kDbRange = 24.0f;   // gain lane spans +/- this
     static constexpr int kRowHeight = 8;       // one event-strip row
+    static constexpr float kBrushRadiusPx = 9.0f;
 
 private:
     void timerCallback() override;
@@ -78,6 +103,16 @@ private:
     int eventAt (juce::Point<float> pos) const;
     juce::Rectangle<float> markerBounds (const vc::cleanup::PlannedEvent& p) const;
 
+    // Spectral lane.
+    void paintSpectral (juce::Graphics&, juce::Rectangle<float> lane);
+    void rebuildSpectrumImage (juce::Rectangle<int> area);
+    int spectralEditAt (juce::Point<float> pos) const;
+    void showSpectralMenu (int editIndex);
+    void finishSpectralGesture (Tool gestureTool, const std::vector<vc::spectral::TFPoint>& points, float radiusPx);
+    double yToHz (float y) const;
+    float hzToY (double hz) const;
+    double nyquist() const;
+
     double xToSample (float x) const;
     float sampleToX (double sample) const;
     float dbToY (float db) const;
@@ -87,12 +122,25 @@ private:
 
     VocalAudioProcessor& processor;
     Tool tool = Tool::Draw;
+    Lane lane = Lane::Gain;
+    vc::SpectralAction newAction = vc::SpectralAction::Attenuate;
+    float newGainDb = -24.0f;
+    bool showProcessed = false;
 
     // Snapshot of what we draw, refreshed by the timer (message thread).
     std::shared_ptr<ModificationModel> model;
     std::shared_ptr<const SourceData> source;
     std::shared_ptr<const vc::GainCurve> finalGain, automaticGain;
     std::shared_ptr<const Peaks> processedPeaks;
+    std::shared_ptr<const vc::spectral::Spectrogram> processedSpectrogram;
+
+    // Cached spectrogram image for the current view.
+    juce::Image specImage;
+    struct SpecKey
+    {
+        const void* data = nullptr; double start = 0, length = 0; int w = 0, h = 0;
+        bool operator== (const SpecKey&) const = default;
+    } specKey;
     vc::EditDocument edits;
     std::vector<vc::cleanup::PlannedEvent> planned;
     const vc::AnalysisResult* plannedFor = nullptr;
@@ -106,6 +154,9 @@ private:
 
     // Interaction in progress.
     int hovered = -1;                // index into planned
+    int hoveredEdit = -1;            // index into edits.spectralEdits
+    std::optional<juce::Point<float>> mousePos;
+    std::vector<vc::spectral::TFPoint> tfPoints;   // brush / lasso / erase gesture in progress
     float wheelAccumulator = 0.0f;
     std::vector<std::pair<std::int64_t, float>> strokePoints;
     std::optional<std::pair<double, double>> dragSpan;

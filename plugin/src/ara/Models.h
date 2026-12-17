@@ -8,6 +8,7 @@
 #include "vocalcore/SnapshotSlot.h"
 #include "vocalcore/analysis/AnalysisEngine.h"
 #include "vocalcore/level/GainCurve.h"
+#include "vocalcore/spectral/Spectral.h"
 
 #include <atomic>
 #include <functional>
@@ -32,6 +33,7 @@ struct SourceData
 
     static constexpr int peakBucket = kPeakBucket;
     Peaks peaks;                                          // of the original
+    std::shared_ptr<const vc::spectral::Spectrogram> spectrogram;   // of the original
 };
 
 /** The processed result for one audio modification. Immutable once published. */
@@ -41,6 +43,7 @@ struct RenderedData
     std::shared_ptr<const vc::GainCurve> finalGain;       // what the leveler applied
     std::shared_ptr<const vc::GainCurve> automaticGain;   // before user overrides
     std::shared_ptr<const Peaks> peaks;                   // of the processed audio
+    std::shared_ptr<const vc::spectral::Spectrogram> spectrogram;   // of the processed audio
     std::uint64_t sourceGeneration = 0;
     std::uint64_t renderGeneration = 0;
 };

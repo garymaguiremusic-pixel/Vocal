@@ -58,6 +58,7 @@ void TakeView::renderPreview()
         finalGain = r->finalGain;
         automaticGain = r->automaticGain;
         processedPeaks = r->peaks;
+        processedSpectrogram = r->spectrogram;
     }
     replan();
     repaint();
@@ -107,6 +108,7 @@ void TakeView::refreshData()
                     finalGain = r->finalGain;
                     automaticGain = r->automaticGain;
                     processedPeaks = r->peaks;
+                    processedSpectrogram = r->spectrogram;
                     changed = true;
                 }
             }
@@ -143,6 +145,8 @@ void TakeView::refreshData()
                   + count (0, "breaths") + ", " + count (1, "sibilants") + ", "
                   + count (2, "plosives") + ", " + count (3, "clicks") + " | "
                   + juce::String (analysis->integratedLufs, 1) + " LUFS in";
+        if (! edits.spectralEdits.empty())
+            newStatus << " | " << (int) edits.spectralEdits.size() << " spectral edits";
         if (! preview && model != nullptr && ! model->isUpToDate()) newStatus << " | rendering...";
     }
 
@@ -184,14 +188,14 @@ float TakeView::sampleToX (double s) const { return (float) ((s - viewStart) / v
 
 float TakeView::dbToY (float db) const
 {
-    const auto lane = laneArea();
-    return juce::jmap (juce::jlimit (-kDbRange, kDbRange, db), kDbRange, -kDbRange, lane.getY(), lane.getBottom());
+    const auto laneR = laneArea();
+    return juce::jmap (juce::jlimit (-kDbRange, kDbRange, db), kDbRange, -kDbRange, laneR.getY(), laneR.getBottom());
 }
 
 float TakeView::yToDb (float y) const
 {
-    const auto lane = laneArea();
-    return std::round (juce::jmap (y, lane.getY(), lane.getBottom(), kDbRange, -kDbRange) * 2.0f) / 2.0f;   // 0.5 dB grid
+    const auto laneR = laneArea();
+    return std::round (juce::jmap (y, laneR.getY(), laneR.getBottom(), kDbRange, -kDbRange) * 2.0f) / 2.0f;   // 0.5 dB grid
 }
 
 void TakeView::resized() {}
@@ -330,7 +334,7 @@ void TakeView::showEventMenu (const vc::cleanup::PlannedEvent& p)
 void TakeView::paint (juce::Graphics& g)
 {
     g.fillAll (colours::panel);
-    const auto lane = laneArea();
+    const auto laneR = laneArea();
     const auto strip = stripArea();
     const float w = (float) getWidth();
 
@@ -344,15 +348,17 @@ void TakeView::paint (juce::Graphics& g)
     const double sr = source->audio->sampleRate;
     const auto* analysis = source->analysis.get();
 
+    const bool gainLane = lane == Lane::Gain;
+
     // Phrases: subtle bands.
-    if (analysis != nullptr)
+    if (gainLane && analysis != nullptr)
     {
         g.setColour (colours::accent.withAlpha (0.06f));
         for (const auto& p : analysis->phrases)
         {
             const float x0 = sampleToX ((double) p.start), x1 = sampleToX ((double) p.end);
             if (x1 >= 0 && x0 <= w)
-                g.fillRect (juce::Rectangle<float> (x0, lane.getY(), x1 - x0, lane.getHeight()));
+                g.fillRect (juce::Rectangle<float> (x0, laneR.getY(), x1 - x0, laneR.getHeight()));
         }
     }
 
@@ -369,8 +375,8 @@ void TakeView::paint (juce::Graphics& g)
     }
 
     // Waveform: original (dim) and processed (bright), from min/max peaks.
-    const auto mid = lane.getCentreY();
-    const auto halfH = lane.getHeight() * 0.48f;
+    const auto mid = laneR.getCentreY();
+    const auto halfH = laneR.getHeight() * 0.48f;
     auto drawPeaks = [&] (const Peaks& peaks, juce::Colour c)
     {
         g.setColour (c);
@@ -386,9 +392,14 @@ void TakeView::paint (juce::Graphics& g)
             g.drawVerticalLine (px, mid - juce::jmin (1.0f, hi) * halfH, mid - juce::jmax (-1.0f, lo) * halfH + 1);
         }
     };
-    drawPeaks (source->peaks, colours::dimText.withAlpha (0.35f));
-    if (processedPeaks != nullptr && processedPeaks->size() == source->peaks.size())
-        drawPeaks (*processedPeaks, colours::accent.withAlpha (0.55f));
+    if (gainLane)
+    {
+        drawPeaks (source->peaks, colours::dimText.withAlpha (0.35f));
+        if (processedPeaks != nullptr && processedPeaks->size() == source->peaks.size())
+            drawPeaks (*processedPeaks, colours::accent.withAlpha (0.55f));
+    }
+    else
+        paintSpectral (g, laneR);
 
     // Event strip: one row per type. Solid = processed, outline = bypassed or
     // below threshold; the hovered event is outlined across the lane too.
@@ -417,13 +428,16 @@ void TakeView::paint (juce::Graphics& g)
         }
         if ((int) i == hovered)
         {
-            g.setColour (c.withAlpha (0.12f));
-            g.fillRect (juce::Rectangle<float> (r.getX(), lane.getY(), r.getWidth(), lane.getHeight()));
+            g.setColour (c.withAlpha (gainLane ? 0.12f : 0.6f));
+            if (gainLane) g.fillRect (juce::Rectangle<float> (r.getX(), laneR.getY(), r.getWidth(), laneR.getHeight()));
+            else g.drawRect (juce::Rectangle<float> (r.getX(), laneR.getY(), r.getWidth(), laneR.getHeight()), 1.0f);
             g.setColour (colours::text);
             g.drawRect (r.expanded (1.0f), 1.0f);
         }
     }
 
+    if (gainLane)
+    {
     // 0 dB line.
     g.setColour (colours::outline.brighter (0.2f));
     g.drawHorizontalLine ((int) dbToY (0.0f), 0, w);
@@ -433,7 +447,7 @@ void TakeView::paint (juce::Graphics& g)
     {
         const float x0 = sampleToX ((double) o.start), x1 = sampleToX ((double) o.end());
         g.setColour ((o.locked ? lockedColour : drawnColour).withAlpha (0.12f));
-        g.fillRect (juce::Rectangle<float> (x0, lane.getY(), x1 - x0, lane.getHeight()));
+        g.fillRect (juce::Rectangle<float> (x0, laneR.getY(), x1 - x0, laneR.getHeight()));
     }
 
     // Automatic curve (thin) and final curve (thick).
@@ -475,7 +489,7 @@ void TakeView::paint (juce::Graphics& g)
         const float x0 = sampleToX (juce::jmin (dragSpan->first, dragSpan->second));
         const float x1 = sampleToX (juce::jmax (dragSpan->first, dragSpan->second));
         g.setColour ((tool == Tool::Lock ? lockedColour : colours::warning).withAlpha (0.25f));
-        g.fillRect (juce::Rectangle<float> (x0, lane.getY(), x1 - x0, lane.getHeight()));
+        g.fillRect (juce::Rectangle<float> (x0, laneR.getY(), x1 - x0, laneR.getHeight()));
     }
 
     // dB scale labels.
@@ -483,6 +497,7 @@ void TakeView::paint (juce::Graphics& g)
     for (float db : { -18.0f, -12.0f, -6.0f, 0.0f, 6.0f, 12.0f, 18.0f })
         g.drawText ((db > 0 ? "+" : "") + juce::String ((int) db) + " dB",
                     juce::Rectangle<float> (w - 52, dbToY (db) - 7, 48, 14), juce::Justification::right);
+    }
 
     // Hover description, just under the strip.
     if (hovered >= 0 && hovered < (int) planned.size())
@@ -509,12 +524,18 @@ void TakeView::mouseMove (const juce::MouseEvent& e)
 {
     const int h = eventAt (e.position);
     if (h != hovered) { hovered = h; repaint(); }
+    if (lane == Lane::Spectral)
+    {
+        mousePos = e.position;
+        hoveredEdit = h < 0 ? spectralEditAt (e.position) : -1;
+        repaint();   // brush cursor follows the mouse
+    }
     setMouseCursor (h >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void TakeView::mouseExit (const juce::MouseEvent&)
 {
-    if (hovered >= 0) { hovered = -1; repaint(); }
+    if (hovered >= 0 || mousePos) { hovered = -1; hoveredEdit = -1; mousePos.reset(); repaint(); }
 }
 
 void TakeView::mouseDown (const juce::MouseEvent& e)
@@ -533,6 +554,18 @@ void TakeView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (lane == Lane::Spectral)
+    {
+        if (e.mods.isPopupMenu())
+        {
+            if (const int idx = spectralEditAt (e.position); idx >= 0) showSpectralMenu (idx);
+        }
+        else if (tool == Tool::Brush || tool == Tool::Lasso || tool == Tool::Erase)
+            tfPoints = { { xToSample (e.position.x), yToHz (e.position.y) } };
+        repaint();
+        return;
+    }
+
     if (e.mods.isPopupMenu()) return;
     if (tool == Tool::Draw)
         strokePoints = { { (std::int64_t) xToSample ((float) e.x), yToDb ((float) e.y) } };
@@ -543,6 +576,13 @@ void TakeView::mouseDown (const juce::MouseEvent& e)
 
 void TakeView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (! tfPoints.empty())
+    {
+        tfPoints.push_back ({ xToSample (e.position.x), yToHz (e.position.y) });
+        mousePos = e.position;
+        repaint();
+        return;
+    }
     if (tool == Tool::Draw && ! strokePoints.empty())
         strokePoints.emplace_back ((std::int64_t) xToSample ((float) e.x), yToDb ((float) e.y));
     else if (dragSpan)
@@ -552,6 +592,14 @@ void TakeView::mouseDrag (const juce::MouseEvent& e)
 
 void TakeView::mouseUp (const juce::MouseEvent&)
 {
+    if (! tfPoints.empty())
+    {
+        const auto pts = std::move (tfPoints);
+        tfPoints.clear();
+        finishSpectralGesture (tool, pts, kBrushRadiusPx);
+        repaint();
+        return;
+    }
     if (source == nullptr || source->analysis == nullptr || (model == nullptr && ! preview)
         || (strokePoints.empty() && ! dragSpan))
     {
@@ -612,6 +660,26 @@ void TakeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
         return;
     }
 
+    // Over a spectral selection: its reduction in 1 dB steps.
+    if (lane == Lane::Spectral && ! e.mods.isCommandDown())
+    {
+        const int edit = spectralEditAt (e.position);
+        if (edit >= 0 && edits.spectralEdits[(size_t) edit].action == vc::SpectralAction::Attenuate)
+        {
+            const int steps = StepKnob::stepsForWheel (wheel, wheelAccumulator);
+            if (steps != 0)
+                changeEdits ([edit, steps] (vc::EditDocument& d)
+                {
+                    if (edit < (int) d.spectralEdits.size())
+                    {
+                        auto& g = d.spectralEdits[(size_t) edit].gainDb;
+                        g = juce::jlimit (-96.0f, 0.0f, std::round (g) + (float) steps);
+                    }
+                });
+            return;
+        }
+    }
+
     const double total = (double) source->audio->numSamples();
     if (e.mods.isCommandDown())
     {
@@ -627,5 +695,281 @@ void TakeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
     }
     viewStart = juce::jlimit (0.0, juce::jmax (0.0, total - viewLength), viewStart);
     repaint();
+}
+//==============================================================================
+// Spectral lane
+
+namespace
+{
+    juce::Colour spectrumColour (float t)
+    {
+        struct Stop { float at; juce::uint32 argb; };
+        static const Stop stops[] = { { 0.0f, 0xff101218 }, { 0.40f, 0xff1d3f5c }, { 0.65f, 0xff2f8f9e },
+                                      { 0.85f, 0xffd9c46a }, { 1.0f, 0xfffff6d8 } };
+        t = juce::jlimit (0.0f, 1.0f, t);
+        for (size_t i = 1; i < std::size (stops); ++i)
+            if (t <= stops[i].at)
+            {
+                const float k = (t - stops[i - 1].at) / (stops[i].at - stops[i - 1].at);
+                return juce::Colour (stops[i - 1].argb).interpolatedWith (juce::Colour (stops[i].argb), k);
+            }
+        return juce::Colour (stops[std::size (stops) - 1].argb);
+    }
+
+    const juce::Colour attenuateColour  { 0xffe0a458 };
+    const juce::Colour interpolateColour { 0xff7ee0c3 };
+
+    constexpr double kSpecMinHz = 40.0;
+}
+
+void TakeView::setLane (Lane l)
+{
+    lane = l;
+    tool = l == Lane::Gain ? Tool::Draw : Tool::Brush;
+    tfPoints.clear();
+    strokePoints.clear();
+    dragSpan.reset();
+    hoveredEdit = -1;
+    repaint();
+}
+
+double TakeView::nyquist() const
+{
+    return source != nullptr && source->audio != nullptr ? source->audio->sampleRate * 0.5 : 24000.0;
+}
+
+double TakeView::yToHz (float y) const
+{
+    const auto r = laneArea();
+    const double t = juce::jlimit (0.0, 1.0, (double) (r.getBottom() - y) / juce::jmax (1.0f, r.getHeight()));
+    return kSpecMinHz * std::pow (nyquist() / kSpecMinHz, t);
+}
+
+float TakeView::hzToY (double hz) const
+{
+    const auto r = laneArea();
+    const double t = std::log (juce::jmax (1e-3, hz) / kSpecMinHz) / std::log (nyquist() / kSpecMinHz);
+    return r.getBottom() - (float) t * r.getHeight();
+}
+
+void TakeView::rebuildSpectrumImage (juce::Rectangle<int> area)
+{
+    const auto spec = showProcessed && processedSpectrogram != nullptr ? processedSpectrogram
+                                                                        : (source != nullptr ? source->spectrogram : nullptr);
+    const SpecKey key { spec.get(), viewStart, viewLength, area.getWidth(), area.getHeight() };
+    if (key == specKey && specImage.isValid()) return;
+    specKey = key;
+    if (spec == nullptr || spec->numFrames == 0 || area.isEmpty()) { specImage = {}; return; }
+
+    specImage = juce::Image (juce::Image::RGB, area.getWidth(), area.getHeight(), false);
+    juce::Image::BitmapData bits (specImage, juce::Image::BitmapData::writeOnly);
+
+    // Row of the spectrogram for each pixel row (top = Nyquist).
+    std::vector<int> rowOf ((size_t) area.getHeight());
+    for (int y = 0; y < area.getHeight(); ++y)
+        rowOf[(size_t) y] = juce::jlimit (0, spec->rows - 1, (int) spec->hzToRow (yToHz ((float) (area.getY() + y) + 0.5f)));
+
+    const auto hop = (double) spec->grid.hop;
+    for (int x = 0; x < area.getWidth(); ++x)
+    {
+        auto f0 = (std::int64_t) std::floor (xToSample ((float) x) / hop + 0.5);
+        auto f1 = (std::int64_t) std::floor (xToSample ((float) x + 1) / hop + 0.5);
+        f1 = juce::jmax (f1, f0 + 1);
+        const auto stride = juce::jmax<std::int64_t> (1, (f1 - f0) / 8);   // bounded work per column when zoomed out
+        for (int y = 0; y < area.getHeight(); ++y)
+        {
+            int v = 0;
+            for (auto f = f0; f < f1; f += stride)
+                if (f >= 0 && f < spec->numFrames) v = juce::jmax (v, (int) spec->at (f, rowOf[(size_t) y]));
+            // Show -90..-10 dBFS across the colour map.
+            const float db = (float) v / 255.0f * 100.0f - 100.0f;
+            bits.setPixelColour (x, y, spectrumColour ((db + 90.0f) / 80.0f));
+        }
+    }
+}
+
+void TakeView::paintSpectral (juce::Graphics& g, juce::Rectangle<float> area)
+{
+    rebuildSpectrumImage (area.toNearestInt());
+    if (specImage.isValid())
+        g.drawImageAt (specImage, area.toNearestInt().getX(), area.toNearestInt().getY());
+    else
+    {
+        g.setColour (colours::dimText);
+        g.drawText ("Computing spectrogram...", area, juce::Justification::centred);
+    }
+
+    // Selections.
+    const auto grid = vc::spectral::gridFor (source->audio->sampleRate);
+    g.saveState();
+    g.reduceClipRegion (area.toNearestInt());
+    for (size_t i = 0; i < edits.spectralEdits.size(); ++i)
+    {
+        const auto& e = edits.spectralEdits[i];
+        if ((int) e.fftSize != grid.fftSize) continue;
+        const auto c = e.action == vc::SpectralAction::Attenuate ? attenuateColour : interpolateColour;
+        g.setColour (c.withAlpha ((int) i == hoveredEdit ? 0.4f : 0.18f));
+        for (const auto& cell : e.cells)
+        {
+            const float x0 = sampleToX ((double) cell.frame * grid.hop - grid.hop * 0.5);
+            const float x1 = sampleToX ((double) cell.frame * grid.hop + grid.hop * 0.5);
+            if (x1 < 0 || x0 > area.getRight()) continue;
+            const float yTop = hzToY (grid.binHz (cell.bin1 - 0.5));
+            const float yBot = hzToY (grid.binHz (juce::jmax (0.25, cell.bin0 - 0.5)));
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x0, yTop, juce::jmax (x0 + 1.0f, x1), yBot));
+        }
+    }
+
+    // Gesture in progress.
+    if (! tfPoints.empty())
+    {
+        juce::Path p;
+        for (size_t i = 0; i < tfPoints.size(); ++i)
+        {
+            const juce::Point<float> pt (sampleToX (tfPoints[i].sample), hzToY (tfPoints[i].hz));
+            if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+        }
+        const auto c = tool == Tool::Erase ? colours::dimText
+                     : (newAction == vc::SpectralAction::Attenuate ? attenuateColour : interpolateColour);
+        if (tool == Tool::Lasso)
+        {
+            p.closeSubPath();
+            g.setColour (c.withAlpha (0.2f));
+            g.fillPath (p);
+            g.setColour (c);
+            g.strokePath (p, juce::PathStrokeType (1.5f));
+        }
+        else
+        {
+            g.setColour (c.withAlpha (0.45f));
+            g.strokePath (p, juce::PathStrokeType (kBrushRadiusPx * 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    }
+
+    // Brush cursor.
+    if (mousePos && (tool == Tool::Brush || tool == Tool::Erase) && area.contains (*mousePos))
+    {
+        g.setColour (colours::text.withAlpha (0.8f));
+        g.drawEllipse (juce::Rectangle<float> (kBrushRadiusPx * 2, kBrushRadiusPx * 2).withCentre (*mousePos), 1.0f);
+    }
+    g.restoreState();
+
+    // Frequency labels.
+    g.setFont (juce::FontOptions (11.0f));
+    for (double hz : { 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 })
+    {
+        if (hz >= nyquist()) break;
+        const float y = hzToY (hz);
+        g.setColour (colours::text.withAlpha (0.15f));
+        g.drawHorizontalLine ((int) y, area.getX(), area.getRight() - 46);
+        g.setColour (colours::text.withAlpha (0.75f));
+        g.drawText (hz >= 1000 ? juce::String (hz / 1000, 0) + "k" : juce::String (hz, 0),
+                    juce::Rectangle<float> (area.getRight() - 44, y - 7, 40, 14), juce::Justification::right);
+    }
+    g.setColour (colours::text.withAlpha (0.75f));
+    g.drawText (showProcessed ? "PROCESSED" : "ORIGINAL", juce::Rectangle<float> (area.getX() + 6, area.getY() + 4, 90, 14),
+                juce::Justification::left);
+
+    // Hovered selection description.
+    if (hoveredEdit >= 0 && hoveredEdit < (int) edits.spectralEdits.size() && mousePos && tfPoints.empty())
+    {
+        const auto& e = edits.spectralEdits[(size_t) hoveredEdit];
+        const juce::String text = e.action == vc::SpectralAction::Attenuate
+                                    ? "Attenuate " + juce::String (e.gainDb, 0) + " dB (wheel: 1 dB, right-click: options)"
+                                    : juce::String ("Interpolate from surrounding audio (right-click: options)");
+        const juce::Font font (juce::FontOptions (12.0f));
+        const float tw = (float) juce::GlyphArrangement::getStringWidthInt (font, text) + 12.0f;
+        const auto box = juce::Rectangle<float> (tw, 18.0f).withPosition (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - tw), mousePos->x + 12),
+                                                                          juce::jlimit (area.getY(), area.getBottom() - 18, mousePos->y + 14));
+        g.setColour (colours::background.withAlpha (0.92f));
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (colours::text);
+        g.setFont (font);
+        g.drawText (text, box, juce::Justification::centred);
+    }
+}
+
+int TakeView::spectralEditAt (juce::Point<float> pos) const
+{
+    if (source == nullptr || source->audio == nullptr || ! laneArea().contains (pos)) return -1;
+    const auto grid = vc::spectral::gridFor (source->audio->sampleRate);
+    const auto frame = (std::int32_t) std::floor (xToSample (pos.x) / grid.hop + 0.5);
+    const int bin = (int) std::round (grid.hzToBin (yToHz (pos.y)));
+    for (int i = (int) edits.spectralEdits.size(); --i >= 0;)   // topmost (latest) first
+    {
+        const auto& e = edits.spectralEdits[(size_t) i];
+        if ((int) e.fftSize == grid.fftSize && vc::spectral::containsCell (e.cells, frame, bin)) return i;
+    }
+    return -1;
+}
+
+void TakeView::showSpectralMenu (int editIndex)
+{
+    const auto& e = edits.spectralEdits[(size_t) editIndex];
+    auto setEdit = [this, editIndex] (std::function<void (vc::SpectralEdit&)> fn)
+    {
+        changeEdits ([editIndex, fn] (vc::EditDocument& d)
+        {
+            if (editIndex < (int) d.spectralEdits.size()) fn (d.spectralEdits[(size_t) editIndex]);
+        });
+    };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Spectral selection");
+    menu.addItem ("Attenuate", true, e.action == vc::SpectralAction::Attenuate,
+                  [setEdit] { setEdit ([] (vc::SpectralEdit& x) { x.action = vc::SpectralAction::Attenuate; }); });
+    menu.addItem ("Interpolate", true, e.action == vc::SpectralAction::Interpolate,
+                  [setEdit] { setEdit ([] (vc::SpectralEdit& x) { x.action = vc::SpectralAction::Interpolate; }); });
+    juce::PopupMenu amounts;
+    for (float db : { -6.0f, -12.0f, -18.0f, -24.0f, -36.0f, -48.0f, -96.0f })
+        amounts.addItem (juce::String (db, 0) + " dB", true, juce::approximatelyEqual (db, e.gainDb),
+                         [setEdit, db] { setEdit ([db] (vc::SpectralEdit& x) { x.action = vc::SpectralAction::Attenuate; x.gainDb = db; }); });
+    menu.addSubMenu ("Attenuation (wheel: 1 dB steps)", amounts);
+    menu.addSeparator();
+    menu.addItem ("Delete selection", [this, editIndex]
+    {
+        hoveredEdit = -1;
+        changeEdits ([editIndex] (vc::EditDocument& d)
+        {
+            if (editIndex < (int) d.spectralEdits.size()) d.spectralEdits.erase (d.spectralEdits.begin() + editIndex);
+        });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+}
+
+void TakeView::finishSpectralGesture (Tool gestureTool, const std::vector<vc::spectral::TFPoint>& points, float radiusPx)
+{
+    if (source == nullptr || source->audio == nullptr || points.empty()) return;
+    const auto grid = vc::spectral::gridFor (source->audio->sampleRate);
+    const auto length = (std::int64_t) source->audio->numSamples();
+
+    std::vector<vc::SpectralSpan> cells;
+    if (gestureTool == Tool::Lasso)
+        cells = vc::spectral::cellsFromPolygon (points, grid, length);
+    else
+    {
+        const double samplesPerPx = viewLength / juce::jmax (1, getWidth());
+        const double octavesPerPx = std::log2 (nyquist() / kSpecMinHz) / juce::jmax (1.0f, laneArea().getHeight());
+        cells = vc::spectral::cellsFromBrush (points, radiusPx * samplesPerPx, radiusPx * octavesPerPx, grid, length);
+    }
+    if (cells.empty()) return;
+
+    if (gestureTool == Tool::Erase)
+    {
+        changeEdits ([&cells] (vc::EditDocument& d) { vc::spectral::eraseCells (d.spectralEdits, cells); });
+        return;
+    }
+
+    vc::SpectralEdit e;
+    e.action = newAction;
+    e.gainDb = newGainDb;
+    e.fftSize = (std::uint32_t) grid.fftSize;
+    e.cells = std::move (cells);
+    changeEdits ([&e] (vc::EditDocument& d) { d.spectralEdits.push_back (e); });
+}
+
+void TakeView::addSpectralSelectionForPreview (Tool gestureTool, const std::vector<vc::spectral::TFPoint>& points, float radiusPx)
+{
+    finishSpectralGesture (gestureTool, points, radiusPx);
 }
 } // namespace vocal

@@ -1,6 +1,6 @@
 // Development tool: renders the plug-in editor with a synthetic analysed take
 // and writes a PNG, so UI changes can be reviewed without a DAW.
-//   editor_snapshot <out.png> [width height]
+//   editor_snapshot <out.png> [width height] [spectral [after]]
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
@@ -16,12 +16,27 @@ int main (int argc, char* argv[])
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "editor.png"));
     const int w = argc > 3 ? std::atoi (argv[2]) : 1200, h = argc > 3 ? std::atoi (argv[3]) : 720;
 
+    const bool spectral = argc > 4 && juce::String (argv[4]) == "spectral";
+
     testsig::ReferenceTake take;
+    if (spectral)
+    {
+        // Something for the spectral editor: a chair squeak under the quiet
+        // phrase and a cough after it.
+        const auto s0 = (size_t) (2.95 * take.sr), s1 = (size_t) (3.20 * take.sr), ramp = (size_t) (0.01 * take.sr);
+        for (size_t i = s0; i < s1; ++i)
+        {
+            const float env = std::min ({ 1.0f, (float) (i - s0) / (float) ramp, (float) (s1 - i) / (float) ramp });
+            take.audio[i] += 0.03f * env * std::sin (2.0f * 3.14159265f * 6200.0f * (float) i / (float) take.sr);
+        }
+        testsig::addNoise (take.audio, take.sr, 3.75, 0.20, 200, 9000, -24.0f, 77);
+    }
     auto data = std::make_shared<vocal::SourceData>();
     auto audio = std::make_shared<vc::AudioBuffer> (1, take.audio.size(), take.sr);
     audio->channels[0] = take.audio;
     data->analysis = std::make_shared<vc::AnalysisResult> (vc::analysis::analyze (take.audio, take.sr));
     data->peaks = vocal::computePeaks (*audio);
+    data->spectrogram = std::make_shared<const vc::spectral::Spectrogram> (vc::spectral::computeSpectrogram (*audio));
     data->audio = audio;
 
     vc::EditDocument doc;
@@ -52,6 +67,18 @@ int main (int argc, char* argv[])
     for (size_t i = 0; i < planned.size(); ++i)
         if (planned[i].event.type == vc::EventType::Click && planned[i].event.start > at (1.6) && planned[i].event.start < at (1.8))
             view.setHoveredEventForPreview ((int) i);
+    auto sec = [&] (double s) { return s * take.sr; };
+    if (spectral)
+    {
+        ed->selectLane (vocal::TakeView::Lane::Spectral);
+        view.addSpectralSelectionForPreview (vocal::TakeView::Tool::Lasso,
+            { { sec (2.90), 5200 }, { sec (3.25), 5200 }, { sec (3.25), 7400 }, { sec (2.90), 7400 } });
+        view.setSpectralAction (vc::SpectralAction::Interpolate);
+        view.addSpectralSelectionForPreview (vocal::TakeView::Tool::Brush,
+            { { sec (3.78), 400 }, { sec (3.85), 1500 }, { sec (3.92), 6000 } }, 26.0f);
+        if (argc > 5 && juce::String (argv[5]) == "after")
+            view.setShowProcessedSpectrum (true);
+    }
     ed->refreshMode();
     ed->resized();
 

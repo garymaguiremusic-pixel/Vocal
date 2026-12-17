@@ -171,6 +171,10 @@ void SourceModel::runLoadJob (std::uint64_t generation)
 
     auto data = std::make_shared<SourceData>();
     data->peaks = computePeaks (*buffer);
+    data->spectrogram = std::make_shared<const vc::spectral::Spectrogram> (
+        vc::spectral::computeSpectrogram (*buffer, 256, 40.0, [this, generation] { return wantedGeneration.load() != generation; }));
+    if (wantedGeneration.load() != generation)
+        return finish (false, generation);
     data->audio = std::move (buffer);
     data->analysis = analysis;
     data->generation = generation;

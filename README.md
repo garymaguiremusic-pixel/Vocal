@@ -38,6 +38,23 @@ and an instrument has no audio input. See [docs/PLAN.md](docs/PLAN.md) §1.
   take.
 - The bright waveform is the processed take; the dim one is the original.
 
+### Spectral editor (ARA mode, **Spectral** button)
+For coughs, squeaks, chair creaks, buzz and other noises the automatic
+modules don't catch.
+- **Brush** paints a selection on the spectrogram; **Lasso** draws round one;
+  **Erase** paints parts of selections away.
+- Each new selection uses the current action:
+  - **Attenuate** turns the selection down by the amount on the bar (−96 to
+    0 dB, 1 dB steps; the mouse wheel moves one step).
+  - **Interpolate** rebuilds the selection from the audio just before and
+    after it. It only ever lowers.
+- Hover a selection to see what it does. The wheel changes its attenuation
+  by 1 dB. Right-click to switch the action, pick a preset or delete it.
+- **After** shows the processed spectrogram instead of the original.
+- Audio outside a selection's STFT frames (about ±21 ms around it) is left
+  bit-identical. The edges are crossfaded by the overlapping frames, so
+  there are no clicks.
+
 ### Clean-up
 | Knob | What it does |
 |---|---|

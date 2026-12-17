@@ -48,6 +48,8 @@ jobs:
           New-Item -ItemType Directory -Force screenshots | Out-Null
           & $exe screenshots/editor-1200x720.png 1200 720
           & $exe screenshots/editor-800x500.png 800 500
+          & $exe screenshots/spectral-1200x720.png 1200 720 spectral
+          & $exe screenshots/spectral-after-1200x720.png 1200 720 spectral after
 
       - name: Upload editor screenshots
         uses: actions/upload-artifact@v4

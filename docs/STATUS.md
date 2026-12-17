@@ -197,3 +197,66 @@ See [PLAN.md](PLAN.md).
 - Leveler tests now measure the leveler alone. Lowering breaths also lowers
   their floor-level tails, which moves the re-analysed noise floor.
 - pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.
+- **Windows CI (run 50035574272):**
+  - Build, unit tests, pluginval and the ARA test host all passed.
+  - The screenshot step then failed with 0xC0000142 (DLL init failed:
+    Windows could not start the process). The GitHub upload and checkout
+    clean-up actions failed straight after it, so the runner itself was in
+    a bad state.
+  - Re-checked by the next push.
+
+## M5: Spectral editor (done)
+
+**Built**
+- `core/spectral`:
+  - **STFT grid:** about 43 ms frames (2048 at 44.1/48 kHz, 4096 at
+    88.2/96 kHz) with 75 % overlap and sqrt-Hann windows.
+  - **Selections** are sets of grid cells (frame, bin range). They are
+    rasterised from lasso polygons or brush strokes on a log-frequency axis,
+    with union, subtract and erase.
+  - **Attenuate:** fixed gain on the selected cells.
+  - **Interpolate:** each selected cell's magnitude is rebuilt from the
+    nearest unselected frames in the same bin (log-domain, up to ±32
+    frames). It never raises a cell.
+  - **Edges:** gains are softened by one bin. The renderer adds only the
+    difference signal of edited frames, with exact window-sum normalisation
+    (also at the take's edges). All other samples stay bit-identical.
+  - **Display spectrogram:** 256 log-spaced rows from 40 Hz to Nyquist,
+    8-bit levels.
+  - Saved as edit-document section 5, so format version 1 is unchanged.
+- **Render order:** event clean-up → spectral edits → leveler gain → output
+  gain.
+- **Plug-in:**
+  - The original spectrogram is computed on the load thread; the processed
+    one on the render thread. Both can be cancelled.
+  - The take view has a Gain/Spectral lane switch, with Brush, Lasso and
+    Erase tools, the Attenuate/Interpolate choice for new selections, an
+    attenuation bar (1 dB steps, wheel = one step) and an After toggle.
+  - Selections show as overlays with hover descriptions, 1 dB wheel edits
+    and a right-click menu.
+  - The spectrogram image is cached per view.
+  - The status line moved to the header so the toolbar fits at 800 px.
+- EditorSnapshot `spectral [after]` mode adds a squeak and a cough to the
+  test take and selects them. CI uploads both spectral screenshots.
+
+**Tested** (50 test cases)
+- **Grid:** sizes at 44.1, 48 and 96 kHz.
+- **Lasso:** a rectangle gives exactly frames 47–93 × bins 43–85; a triangle
+  narrows towards its apex.
+- **Brush:** covers a disc (0.38 octave in, 1 octave out) and a long stroke
+  leaves no gaps. Union, subtract and erase are correct.
+- **Attenuate:** a 5 kHz squeak under a 1 kHz tone drops more than 25 dB.
+  The 1 kHz tone changes less than 0.1 dB, and every sample outside the
+  edited frames is bit-identical.
+- **Fades:** attenuating part of a steady buzz by 30 dB changes level by
+  less than 3 dB per 1 ms block.
+- **Interpolate:** a +26 dB cough over a noise bed comes back to within 3 dB
+  of the bed. A quiet stretch between loud ones is not raised.
+- Edits for another rate's grid are ignored. Stereo is processed the same
+  per channel. Cancellation works.
+- **Spectrogram:** a 1 kHz tone at −6 dBFS reads −6 ±1.5 dB in the right
+  row, and the axis mapping round-trips.
+- Spectral edits round-trip through the edit document.
+- Fixed a start-up race in the SnapshotSlot stress test: it flaked once
+  under load with 0 reads.
+- pluginval at strictness 10: pass. ARA SDK test host: all suites, rc 0.

@@ -17,6 +17,10 @@ std::unique_ptr<RenderedData> renderModification (const SourceData& source,
 
     auto out = std::make_unique<RenderedData>();
     out->peaks = std::make_shared<const Peaks> (computePeaks (result->audio));
+    out->spectrogram = std::make_shared<const vc::spectral::Spectrogram> (
+        vc::spectral::computeSpectrogram (result->audio, 256, 40.0, shouldCancel));
+    if (shouldCancel && shouldCancel())
+        return nullptr;
     out->audio = std::make_shared<const vc::AudioBuffer> (std::move (result->audio));
     out->finalGain = std::make_shared<const vc::GainCurve> (std::move (result->finalGain));
     out->automaticGain = std::make_shared<const vc::GainCurve> (std::move (result->automaticGain));
