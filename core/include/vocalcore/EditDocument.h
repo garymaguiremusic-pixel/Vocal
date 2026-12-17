@@ -3,6 +3,7 @@
 #include "cleanup/EventEdits.h"
 #include "level/GainCurve.h"
 #include "spectral/SpectralEdits.h"
+#include "restore/Restoration.h"
 
 #include <cstdint>
 #include <optional>
@@ -43,6 +44,7 @@ struct EditDocument
 {
     LevelerSettings leveler;
     CleanupSettings cleanup;
+    RestoreSettings restore;                    // de-reverb and isolation
     std::vector<CurveOverride> gainOverrides;   // drawn and locked gain, non-overlapping, sorted
     std::vector<EventOverride> eventOverrides;  // per-event bypass/force/amount
     std::vector<SpectralEdit> spectralEdits;    // spectral editor selections, in drawing order

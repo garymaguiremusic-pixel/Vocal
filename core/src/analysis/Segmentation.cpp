@@ -14,10 +14,12 @@ void computeActivity (AnalysisResult& r)
 
     // Noise floor: 10th percentile of frame levels, kept well below the median
     // so takes with almost no silence do not mistake quiet singing for noise.
+    // That cap never goes below the 5th percentile, so a steady noise bed that
+    // fills much of the take still reads as the floor (not as activity).
     std::vector<float> sorted (f.rmsDb);
     std::sort (sorted.begin(), sorted.end());
-    const float p10 = sorted[n / 10], p50 = sorted[n / 2];
-    r.noiseFloorDb = std::min (p10, p50 - 20.0f);
+    const float p5 = sorted[n / 20], p10 = sorted[n / 10], p50 = sorted[n / 2];
+    r.noiseFloorDb = std::min (p10, std::max (p50 - 20.0f, p5));
 
     std::vector<char> active (n, 0);
     bool on = false;

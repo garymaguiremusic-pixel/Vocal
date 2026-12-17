@@ -61,7 +61,7 @@ struct FrameTrack
 /** Analysis tunables. Changing any value invalidates cached results. */
 struct AnalysisSettings
 {
-    std::uint32_t algorithmVersion = 1;   // bump when detector logic changes
+    std::uint32_t algorithmVersion = 2;   // bump when detector logic changes (2: noise-floor cap)
     float vadOnDb = 9.0f;                 // above noise floor to start activity
     float vadOffDb = 6.0f;                // above noise floor to keep activity
     float voicedPeriodicity = 0.45f;

@@ -10,6 +10,7 @@ namespace
     constexpr std::uint32_t kSectionGainOverrides = 3;
     constexpr std::uint32_t kSectionEventOverrides = 4;
     constexpr std::uint32_t kSectionSpectralEdits = 5;
+    constexpr std::uint32_t kSectionRestore = 6;
     constexpr std::uint32_t kSectionEnd = 0xFFFFFFFF;
 
     // Each section is tag | u32 byte length | body, so readers can skip
@@ -85,6 +86,11 @@ std::vector<std::uint8_t> EditDocument::serialize() const
                 s.u32 (c.bin1);
             }
         }
+    });
+    writeSection (w, kSectionRestore, [this] (BinaryWriter& s)
+    {
+        s.f32 (restore.dereverbPercent);
+        s.f32 (restore.isolationPercent);
     });
     w.u32 (kSectionEnd);
     return std::move (w.bytes);
@@ -188,6 +194,10 @@ std::optional<EditDocument> EditDocument::deserialize (std::span<const std::uint
                 }
                 break;
             }
+            case kSectionRestore:
+                doc.restore.dereverbPercent = s.f32();
+                doc.restore.isolationPercent = s.f32();
+                break;
             default:
                 break; // unknown section: skip
         }

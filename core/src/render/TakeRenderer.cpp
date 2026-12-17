@@ -2,6 +2,7 @@
 #include "vocalcore/cleanup/Cleanup.h"
 #include "vocalcore/level/Leveler.h"
 #include "vocalcore/spectral/Spectral.h"
+#include "vocalcore/restore/Restoration.h"
 
 #include <cmath>
 
@@ -45,6 +46,7 @@ std::optional<RenderOutput> renderTake (const AudioBuffer& original,
     out.audio = original;   // copy: the original stays untouched
     if (cancelled()) return std::nullopt;
 
+    if (! restore::apply (out.audio, analysis, edits.restore, cancel)) return std::nullopt;
     if (! cleanup::apply (out.audio, analysis, edits, cancel)) return std::nullopt;
     if (! spectral::apply (out.audio, edits.spectralEdits, cancel)) return std::nullopt;
 
