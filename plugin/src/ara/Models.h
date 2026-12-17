@@ -6,6 +6,7 @@
 #include "vocalcore/AudioBuffer.h"
 #include "vocalcore/EditDocument.h"
 #include "vocalcore/SnapshotSlot.h"
+#include "vocalcore/analysis/AnalysisEngine.h"
 
 #include <atomic>
 #include <functional>
@@ -19,8 +20,9 @@ class Engine;
 /** Everything we know about one take's original content. Immutable once published. */
 struct SourceData
 {
-    std::shared_ptr<const vc::AudioBuffer> audio;   // original samples, never modified
-    std::uint64_t generation = 0;                   // bumps whenever the host changes content
+    std::shared_ptr<const vc::AudioBuffer> audio;         // original samples, never modified
+    std::shared_ptr<const vc::AnalysisResult> analysis;   // the one shared analysis pass
+    std::uint64_t generation = 0;                         // bumps whenever the host changes content
 };
 
 /** The processed result for one audio modification. Immutable once published. */
@@ -75,6 +77,7 @@ private:
 
     mutable std::mutex latestMutex;
     std::shared_ptr<const SourceData> latest;
+    std::atomic<std::uint64_t> lastContentHash { 0 };
 };
 
 //==============================================================================
@@ -162,7 +165,11 @@ public:
 
     void run (std::function<void()> job);
 
+    /** One analysis engine (and cache) shared by every take in the document. */
+    vc::AnalysisEngine& analysis() noexcept { return analysisEngine; }
+
 private:
-    juce::ThreadPool pool;
+    vc::AnalysisEngine analysisEngine;
+    juce::ThreadPool pool;   // declared last: destroyed (joined) first
 };
 } // namespace vocal

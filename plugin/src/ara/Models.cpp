@@ -31,6 +31,7 @@ Engine::~Engine()
     pool.removeAllJobs (true, 10000);
 }
 
+
 void Engine::run (std::function<void()> job)
 {
     pool.addJob (std::move (job));
@@ -136,10 +137,27 @@ void SourceModel::runLoadJob (std::uint64_t generation)
         for (int c = 0; c < numChannels; ++c)
             std::copy_n (temp.getReadPointer (c), n, buffer->channels[(std::size_t) c].begin() + pos);
     }
+
+    // The single shared analysis pass. Progress goes to the host; a content
+    // change or shutdown (wantedGeneration moves on) cancels it.
+    araSource.notifyAnalysisProgressStarted();
+    const auto analysis = engine.analysis().analyze (*buffer, {},
+        { [this] (float p) { araSource.notifyAnalysisProgressUpdated (p); },
+          [this, generation] { return wantedGeneration.load() != generation; } });
+    araSource.notifyAnalysisProgressCompleted();
     lock.unlock();
+
+    if (analysis == nullptr)
+        return finish (false, generation);
+
+    // New content replaces old: drop the old take's cached analysis.
+    const auto previousHash = lastContentHash.exchange (analysis->contentHash);
+    if (previousHash != 0 && previousHash != analysis->contentHash)
+        engine.analysis().getCache().invalidateContent (previousHash);
 
     auto data = std::make_shared<SourceData>();
     data->audio = std::move (buffer);
+    data->analysis = analysis;
     data->generation = generation;
     {
         std::lock_guard<std::mutex> l (latestMutex);
