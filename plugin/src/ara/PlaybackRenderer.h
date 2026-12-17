@@ -22,6 +22,9 @@ public:
 
     using juce::ARAPlaybackRenderer::processBlock;
 
+    /** Delta listen: play what the clean-up and restoration removed (any thread). */
+    void setDelta (bool on) noexcept { deltaWanted.store (on, std::memory_order_relaxed); }
+
 private:
     /** Offline bounce only: wait until regions in this block are rendered. */
     void waitForRenders (juce::Range<juce::int64> blockRange);
@@ -31,5 +34,10 @@ private:
     double sampleRate = 48000.0;
     int maximumSamplesPerBlock = 0;
     int numChannels = 2;
+
+    // Delta listen: crossfade of 10 ms between processed and delta output.
+    std::atomic<bool> deltaWanted { false };
+    float deltaMix = 0.0f;
+    std::vector<float> deltaRamp, deltaScratch;   // sized in prepareToPlay
 };
 } // namespace vocal

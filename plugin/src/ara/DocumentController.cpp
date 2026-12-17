@@ -47,6 +47,7 @@ juce::ARAAudioModification* DocumentController::doCreateAudioModification (juce:
     auto* mod = new VocalAudioModification (static_cast<VocalAudioSource*> (source), ref,
                                             static_cast<const VocalAudioModification*> (toClone), engine);
     mod->model->requestRender (false);   // no-op until the source has loaded
+    takes[mod->model->getId()] = mod->model;
     return mod;
 }
 
@@ -101,6 +102,88 @@ bool DocumentController::doRestoreObjectsFromStream (juce::ARAInputStream& input
     }
     archiving->notifyDocumentUnarchivingProgress (1.0f);
     return true;
+}
+
+//==============================================================================
+void DocumentController::applyEdit (const std::vector<std::shared_ptr<ModificationModel>>& targets,
+                                    const std::function<void (vc::EditDocument&)>& change,
+                                    const juce::String& label, std::uint64_t mergeKey)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    vc::EditStep step;
+    step.label = label.toStdString();
+    step.mergeKey = mergeKey;
+    step.time = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    for (const auto& model : targets)
+    {
+        if (model == nullptr || ! model->isAlive()) continue;
+        takes[model->getId()] = model;
+        auto before = model->getEdits();
+        auto after = before;
+        change (after);
+        model->setEdits (after);
+        step.changes.push_back ({ model->getId(), std::move (before), std::move (after) });
+    }
+    if (history.record (std::move (step)))
+        ++historyRevision;
+}
+
+void DocumentController::apply (const std::vector<std::pair<std::uint64_t, vc::EditDocument>>& docs)
+{
+    for (const auto& [id, doc] : docs)
+        if (auto it = takes.find (id); it != takes.end())
+            if (auto model = it->second.lock(); model != nullptr && model->isAlive())
+                model->setEdits (doc);
+    ++historyRevision;
+}
+
+bool DocumentController::undo()
+{
+    purgeDeletedTakes();
+    const auto* step = history.undo();
+    if (step == nullptr) return false;
+    std::vector<std::pair<std::uint64_t, vc::EditDocument>> docs;
+    for (const auto& c : step->changes) docs.emplace_back (c.takeId, c.before);
+    apply (docs);
+    return true;
+}
+
+bool DocumentController::redo()
+{
+    purgeDeletedTakes();
+    const auto* step = history.redo();
+    if (step == nullptr) return false;
+    std::vector<std::pair<std::uint64_t, vc::EditDocument>> docs;
+    for (const auto& c : step->changes) docs.emplace_back (c.takeId, c.after);
+    apply (docs);
+    return true;
+}
+
+void DocumentController::jumpTo (std::size_t position)
+{
+    purgeDeletedTakes();
+    apply (history.jumpTo (position));
+}
+
+const vc::EditHistory& DocumentController::getHistory()
+{
+    purgeDeletedTakes();
+    return history;
+}
+
+void DocumentController::purgeDeletedTakes()
+{
+    for (auto it = takes.begin(); it != takes.end();)
+    {
+        const auto model = it->second.lock();
+        if (model == nullptr || ! model->isAlive())
+        {
+            history.forgetTake (it->first);
+            it = takes.erase (it);
+        }
+        else
+            ++it;
+    }
 }
 
 //==============================================================================

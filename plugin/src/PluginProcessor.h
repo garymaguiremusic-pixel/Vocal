@@ -5,10 +5,14 @@
 #include "Parameters.h"
 #include "ara/Models.h"
 
+#include "vocalcore/ABCompare.h"
+#include "vocalcore/EditHistory.h"
 #include "vocalcore/rt/RealtimeChain.h"
 
 namespace vocal
 {
+class DocumentController;
+
 class VocalAudioProcessor final : public juce::AudioProcessor,
                                   public juce::AudioProcessorARAExtension,
                                   private juce::ARAEditorView::Listener,
@@ -73,12 +77,43 @@ public:
     std::shared_ptr<ModificationModel> getCurrentModel();
 
     /** Applies a change to the current take's edit document (one undo step in M8). */
-    void editCurrent (const std::function<void (vc::EditDocument&)>& change);
+    void editCurrent (const std::function<void (vc::EditDocument&)>& change,
+                      const juce::String& label = "Edit", std::uint64_t mergeKey = 0);
+
+    //==============================================================================
+    // Undo history (ARA mode; message thread). Real-time mode settings are
+    // host parameters, so the host's own undo covers them.
+    bool canUndo();
+    bool canRedo();
+    juce::String undoLabel();
+    juce::String redoLabel();
+    void undo();
+    void redo();
+    /** Labels of every step, and how many are applied. */
+    std::pair<juce::StringArray, int> historySteps();
+    void jumpToHistory (int position);
+    /** Ends a knob gesture so the next move starts a new undo step. */
+    void closeEditGesture();
+
+    //==============================================================================
+    // A/B compare of all knob settings (both modes; message thread).
+    vc::ABCompare::Slot activeABSlot() const noexcept { return ab.active(); }
+    void switchAB (vc::ABCompare::Slot slot);
+    void copyABToOther();
 
 private:
     void didBindToARA() noexcept override;
     void onNewSelection (const juce::ARAViewSelection&) override;
     void timerCallback() override;
+    void historyMoved();
+    std::uint64_t seenHistoryRevision = 0;
+    DocumentController* getVocalDocumentController() const noexcept;
+    vc::ABCompare::Values currentKnobValues() const;
+    void loadKnobValues (const vc::ABCompare::Values&);
+    juce::String describeKnobChange() const;
+
+    vc::ABCompare ab;
+    juce::String pendingEditLabel;   // label for the next knob step (A/B switch)
 
     vc::LevelerSettings levelerFromParams() const;
     vc::CleanupSettings cleanupFromParams() const;

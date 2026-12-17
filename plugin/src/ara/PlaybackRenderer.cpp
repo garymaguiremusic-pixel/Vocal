@@ -9,6 +9,9 @@ void PlaybackRenderer::prepareToPlay (double rate, int maxBlock, int channels,
     maximumSamplesPerBlock = maxBlock;
     numChannels = channels;
     offlineWaitBudgetMs = 60000;   // per prepare: a stuck take can delay a bounce, never hang it
+    deltaRamp.assign ((size_t) juce::jmax (1, maxBlock), 0.0f);
+    deltaScratch.assign ((size_t) juce::jmax (1, maxBlock), 0.0f);
+    deltaMix = deltaWanted.load() ? 1.0f : 0.0f;
 }
 
 void PlaybackRenderer::waitForRenders (juce::Range<juce::int64> blockRange)
@@ -53,6 +56,18 @@ bool PlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer,
 
     const auto numSamples = buffer.getNumSamples();
     const auto blockStart = positionInfo.getTimeInSamples().orFallback (0);
+
+    // Delta ramp for this block (hosts may exceed the prepared block size: clamp).
+    const int rampLen = juce::jmin (numSamples, (int) deltaRamp.size());
+    const float target = deltaWanted.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
+    const float step = (float) (1.0 / (0.01 * sampleRate));
+    for (int i = 0; i < rampLen; ++i)
+    {
+        deltaMix = target > deltaMix ? juce::jmin (target, deltaMix + step) : juce::jmax (target, deltaMix - step);
+        deltaRamp[(size_t) i] = deltaMix;
+    }
+    for (int i = rampLen; i < numSamples && i < (int) deltaRamp.size(); ++i) deltaRamp[(size_t) i] = deltaMix;
+    const bool anyDelta = deltaMix > 0.0f || (rampLen > 0 && deltaRamp[0] > 0.0f);
     const auto blockRange = juce::Range<juce::int64>::withStartAndLength (blockStart, numSamples);
     bool success = true;
 
@@ -97,21 +112,30 @@ bool PlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer,
         // Channel mapping: equal counts copy 1:1, mono takes feed every output,
         // and extra source channels are folded into the last output.
         const auto srcChannels = (int) audio.numChannels();
-        for (int out = 0; out < buffer.getNumChannels(); ++out)
+        const bool canDelta = anyDelta && snapshot->original != nullptr && snapshot->appliedGain != nullptr
+                           && count <= (int) deltaScratch.size() && startInBuffer + count <= (int) deltaRamp.size();
+        auto addChannel = [&] (float* dst, int srcChannel)
         {
-            auto* dst = buffer.getWritePointer (out, startInBuffer);
-            if (srcChannels == 1 || out < srcChannels)
+            const auto* src = audio.channels[(size_t) srcChannel].data() + startInSource;
+            if (! canDelta)
             {
-                const auto& src = audio.channels[(size_t) (srcChannels == 1 ? 0 : out)];
-                juce::FloatVectorOperations::add (dst, src.data() + startInSource, count);
+                juce::FloatVectorOperations::add (dst, src, count);
+                return;
             }
-        }
+            vc::render::renderDelta (*snapshot->original, audio, *snapshot->appliedGain, (size_t) srcChannel,
+                                     startInSource, count, deltaScratch.data());
+            for (int i = 0; i < count; ++i)
+            {
+                const float m = deltaRamp[(size_t) (startInBuffer + i)];
+                dst[i] += (1.0f - m) * src[i] + m * deltaScratch[(size_t) i];
+            }
+        };
+
+        for (int out = 0; out < buffer.getNumChannels(); ++out)
+            if (srcChannels == 1 || out < srcChannels)
+                addChannel (buffer.getWritePointer (out, startInBuffer), srcChannels == 1 ? 0 : out);
         for (int extra = buffer.getNumChannels(); extra < srcChannels && buffer.getNumChannels() > 0; ++extra)
-        {
-            const auto& src = audio.channels[(size_t) extra];
-            juce::FloatVectorOperations::add (buffer.getWritePointer (buffer.getNumChannels() - 1, startInBuffer),
-                                              src.data() + startInSource, count);
-        }
+            addChannel (buffer.getWritePointer (buffer.getNumChannels() - 1, startInBuffer), extra);
     }
     return success;
 }

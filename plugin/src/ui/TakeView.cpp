@@ -75,7 +75,7 @@ void TakeView::replan()
     if (hovered >= (int) planned.size()) hovered = -1;
 }
 
-void TakeView::changeEdits (const std::function<void (vc::EditDocument&)>& change)
+void TakeView::changeEdits (const juce::String& label, std::uint64_t mergeKey, const std::function<void (vc::EditDocument&)>& change)
 {
     if (preview)
     {
@@ -83,7 +83,7 @@ void TakeView::changeEdits (const std::function<void (vc::EditDocument&)>& chang
         renderPreview();
         return;
     }
-    processor.editCurrent (change);
+    processor.editCurrent (change, label, mergeKey);
     refreshData();
 }
 
@@ -287,7 +287,8 @@ void TakeView::setEventOverride (const vc::cleanup::PlannedEvent& p, vc::EventAc
 {
     amountPercent = juce::jlimit (0.0f, 200.0f, std::round (amountPercent));
     const auto ev = p.event;
-    changeEdits ([&] (vc::EditDocument& d)
+    changeEdits ("Edit " + juce::String (std::string (vc::toString (ev.type))).toLowerCase() + " at "
+                     + juce::String ((double) ev.start / (source != nullptr && source->audio != nullptr ? source->audio->sampleRate : 48000.0), 2) + " s", 1000 + (std::uint64_t) ev.start, [&] (vc::EditDocument& d)
     {
         const int idx = vc::cleanup::findOverride (ev, d.eventOverrides);
         if (action == vc::EventAction::Auto && juce::approximatelyEqual (amountPercent, 100.0f))
@@ -620,7 +621,7 @@ void TakeView::mouseUp (const juce::MouseEvent&)
     {
         for (auto& [s, db] : strokePoints) s = clampS ((double) s);
         auto pts = strokePoints;
-        changeEdits ([&] (vc::EditDocument& d) { d.gainOverrides = vc::level::drawOverride (d.gainOverrides, hop, pts); });
+        changeEdits ("Draw gain", 0, [&] (vc::EditDocument& d) { d.gainOverrides = vc::level::drawOverride (d.gainOverrides, hop, pts); });
     }
     else if (dragSpan)
     {
@@ -631,10 +632,10 @@ void TakeView::mouseUp (const juce::MouseEvent&)
             if (tool == Tool::Lock && finalGain != nullptr)
             {
                 auto curve = finalGain;
-                changeEdits ([&] (vc::EditDocument& d) { d.gainOverrides = vc::level::lockRange (d.gainOverrides, *curve, a, b); });
+                changeEdits ("Lock gain", 0, [&] (vc::EditDocument& d) { d.gainOverrides = vc::level::lockRange (d.gainOverrides, *curve, a, b); });
             }
             else if (tool == Tool::Reset)
-                changeEdits ([&] (vc::EditDocument& d) { d.gainOverrides = vc::level::resetRange (d.gainOverrides, hop, a, b); });
+                changeEdits ("Reset gain", 0, [&] (vc::EditDocument& d) { d.gainOverrides = vc::level::resetRange (d.gainOverrides, hop, a, b); });
         }
     }
     strokePoints.clear();
@@ -674,7 +675,7 @@ void TakeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
         {
             const int steps = StepKnob::stepsForWheel (wheel, wheelAccumulator);
             if (steps != 0)
-                changeEdits ([edit, steps] (vc::EditDocument& d)
+                changeEdits ("Spectral selection gain", 2000000 + (std::uint64_t) edit, [edit, steps] (vc::EditDocument& d)
                 {
                     if (edit < (int) d.spectralEdits.size())
                     {
@@ -914,7 +915,7 @@ void TakeView::showSpectralMenu (int editIndex)
     const auto& e = edits.spectralEdits[(size_t) editIndex];
     auto setEdit = [this, editIndex] (std::function<void (vc::SpectralEdit&)> fn)
     {
-        changeEdits ([editIndex, fn] (vc::EditDocument& d)
+        changeEdits ("Edit spectral selection", 0, [editIndex, fn] (vc::EditDocument& d)
         {
             if (editIndex < (int) d.spectralEdits.size()) fn (d.spectralEdits[(size_t) editIndex]);
         });
@@ -935,7 +936,7 @@ void TakeView::showSpectralMenu (int editIndex)
     menu.addItem ("Delete selection", [this, editIndex]
     {
         hoveredEdit = -1;
-        changeEdits ([editIndex] (vc::EditDocument& d)
+        changeEdits ("Delete spectral selection", 0, [editIndex] (vc::EditDocument& d)
         {
             if (editIndex < (int) d.spectralEdits.size()) d.spectralEdits.erase (d.spectralEdits.begin() + editIndex);
         });
@@ -962,7 +963,7 @@ void TakeView::finishSpectralGesture (Tool gestureTool, const std::vector<vc::sp
 
     if (gestureTool == Tool::Erase)
     {
-        changeEdits ([&cells] (vc::EditDocument& d) { vc::spectral::eraseCells (d.spectralEdits, cells); });
+        changeEdits ("Erase spectral selection", 0, [&cells] (vc::EditDocument& d) { vc::spectral::eraseCells (d.spectralEdits, cells); });
         return;
     }
 
@@ -971,7 +972,7 @@ void TakeView::finishSpectralGesture (Tool gestureTool, const std::vector<vc::sp
     e.gainDb = newGainDb;
     e.fftSize = (std::uint32_t) grid.fftSize;
     e.cells = std::move (cells);
-    changeEdits ([&e] (vc::EditDocument& d) { d.spectralEdits.push_back (e); });
+    changeEdits ("Add spectral selection", 0, [&e] (vc::EditDocument& d) { d.spectralEdits.push_back (e); });
 }
 
 void TakeView::addSpectralSelectionForPreview (Tool gestureTool, const std::vector<vc::spectral::TFPoint>& points, float radiusPx)

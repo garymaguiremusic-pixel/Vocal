@@ -203,8 +203,14 @@ void SourceModel::didEnableAudioSourceSamplesAccess (juce::ARAAudioSource*, bool
 }
 
 //==============================================================================
+static std::uint64_t nextModelId()
+{
+    static std::atomic<std::uint64_t> counter { 0 };
+    return ++counter;
+}
+
 ModificationModel::ModificationModel (juce::ARAAudioModification& mod, std::shared_ptr<SourceModel> src, Engine& e)
-    : araModification (mod), source (std::move (src)), engine (e)
+    : araModification (mod), id (nextModelId()), source (std::move (src)), engine (e)
 {
 }
 

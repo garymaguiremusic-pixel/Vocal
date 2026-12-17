@@ -91,7 +91,9 @@ private:
     void refreshData();
     void renderPreview();
     void replan();
-    void changeEdits (const std::function<void (vc::EditDocument&)>& change);
+    /** Applies an edit to the current take as one undo step. Steps with the
+        same non-zero mergeKey in quick succession (wheel) merge into one. */
+    void changeEdits (const juce::String& label, std::uint64_t mergeKey, const std::function<void (vc::EditDocument&)>& change);
 
     // Event edits.
     void setEventOverride (const vc::cleanup::PlannedEvent& p, vc::EventAction action, float amountPercent);

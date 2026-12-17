@@ -8,6 +8,7 @@
 #include "vocalcore/SnapshotSlot.h"
 #include "vocalcore/analysis/AnalysisEngine.h"
 #include "vocalcore/level/GainCurve.h"
+#include "vocalcore/render/TakeRenderer.h"
 #include "vocalcore/spectral/Spectral.h"
 
 #include <atomic>
@@ -44,6 +45,8 @@ struct RenderedData
     std::shared_ptr<const vc::GainCurve> automaticGain;   // before user overrides
     std::shared_ptr<const Peaks> peaks;                   // of the processed audio
     std::shared_ptr<const vc::spectral::Spectrogram> spectrogram;   // of the processed audio
+    std::shared_ptr<const vc::AudioBuffer> original;      // what was rendered from (delta listen)
+    std::shared_ptr<const vc::render::LinearGain> appliedGain;   // leveler + output gain, linear (delta listen)
     std::uint64_t sourceGeneration = 0;
     std::uint64_t renderGeneration = 0;
 };
@@ -107,6 +110,9 @@ public:
     ModificationModel (juce::ARAAudioModification& mod, std::shared_ptr<SourceModel> source, Engine& engine);
 
     juce::ARAAudioModification& getARAModification() const noexcept { return araModification; }
+
+    /** Unique for the life of the process (undo history key). */
+    std::uint64_t getId() const noexcept { return id; }
     SourceModel& getSource() const noexcept { return *source; }
 
     /** Thread-safe copy of the edit document. */
@@ -135,6 +141,7 @@ private:
     void didFinishRender (bool notifyHost);                                // message thread
 
     juce::ARAAudioModification& araModification;
+    const std::uint64_t id;
     std::shared_ptr<SourceModel> source;
     Engine& engine;
 

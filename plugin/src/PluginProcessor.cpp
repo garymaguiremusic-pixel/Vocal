@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "ara/DocumentController.h"
+#include "ara/PlaybackRenderer.h"
 #include "ui/PluginEditor.h"
 
 #include "vocalcore/StateContainer.h"
@@ -82,14 +83,117 @@ std::shared_ptr<ModificationModel> VocalAudioProcessor::getCurrentModel()
     return targets.empty() ? nullptr : targets.front();
 }
 
-void VocalAudioProcessor::editCurrent (const std::function<void (vc::EditDocument&)>& change)
+DocumentController* VocalAudioProcessor::getVocalDocumentController() const noexcept
 {
-    if (auto model = getCurrentModel())
+    ARA::PlugIn::DocumentController* dc = nullptr;
+    if (auto* r = getPlaybackRenderer()) dc = r->getDocumentController();
+    else if (auto* v = getEditorView()) dc = v->getDocumentController();
+    return dc != nullptr ? juce::ARADocumentControllerSpecialisation::getSpecialisedDocumentController<DocumentController> (dc) : nullptr;
+}
+
+void VocalAudioProcessor::editCurrent (const std::function<void (vc::EditDocument&)>& change,
+                                       const juce::String& label, std::uint64_t mergeKey)
+{
+    auto model = getCurrentModel();
+    if (model == nullptr) return;
+    if (auto* dc = getVocalDocumentController())
+        dc->applyEdit ({ model }, change, label, mergeKey);
+    else
     {
         auto doc = model->getEdits();
         change (doc);
         model->setEdits (doc);
     }
+}
+
+//==============================================================================
+bool VocalAudioProcessor::canUndo() { auto* dc = getVocalDocumentController(); return dc != nullptr && dc->getHistory().canUndo(); }
+bool VocalAudioProcessor::canRedo() { auto* dc = getVocalDocumentController(); return dc != nullptr && dc->getHistory().canRedo(); }
+juce::String VocalAudioProcessor::undoLabel() { auto* dc = getVocalDocumentController(); return dc != nullptr ? juce::String (dc->getHistory().undoLabel()) : juce::String(); }
+juce::String VocalAudioProcessor::redoLabel() { auto* dc = getVocalDocumentController(); return dc != nullptr ? juce::String (dc->getHistory().redoLabel()) : juce::String(); }
+void VocalAudioProcessor::undo() { if (auto* dc = getVocalDocumentController()) dc->undo(); }
+void VocalAudioProcessor::redo() { if (auto* dc = getVocalDocumentController()) dc->redo(); }
+void VocalAudioProcessor::jumpToHistory (int position) { if (auto* dc = getVocalDocumentController()) dc->jumpTo ((size_t) juce::jmax (0, position)); }
+void VocalAudioProcessor::closeEditGesture() { if (auto* dc = getVocalDocumentController()) dc->closeGesture(); }
+
+std::pair<juce::StringArray, int> VocalAudioProcessor::historySteps()
+{
+    juce::StringArray labels;
+    auto* dc = getVocalDocumentController();
+    if (dc == nullptr) return { labels, 0 };
+    const auto& h = dc->getHistory();
+    for (const auto& s : h.getSteps()) labels.add (s.label);
+    return { labels, (int) h.getPosition() };
+}
+
+void VocalAudioProcessor::historyMoved()
+{
+    // Undo/redo may have changed the current take's settings: show them.
+    if (auto current = getCurrentModel())
+    {
+        const auto doc = current->getEdits();
+        if (doc.leveler != appliedLeveler || doc.cleanup != appliedCleanup || doc.restore != appliedRestore)
+            loadParamsFrom (doc);
+    }
+}
+
+//==============================================================================
+vc::ABCompare::Values VocalAudioProcessor::currentKnobValues() const
+{
+    vc::ABCompare::Values v;
+    for (const auto* s : params::all) v[s->id] = value (*s);
+    return v;
+}
+
+void VocalAudioProcessor::loadKnobValues (const vc::ABCompare::Values& values)
+{
+    for (const auto& [id, val] : values)
+        if (auto* p = parameters.getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 (val));
+}
+
+void VocalAudioProcessor::switchAB (vc::ABCompare::Slot slot)
+{
+    if (auto values = ab.switchTo (slot, currentKnobValues()))
+    {
+        pendingEditLabel = slot == vc::ABCompare::Slot::A ? "Switch to A" : "Switch to B";
+        closeEditGesture();
+        loadKnobValues (*values);
+    }
+}
+
+void VocalAudioProcessor::copyABToOther()
+{
+    ab.copyActiveToOther (currentKnobValues());
+}
+
+juce::String VocalAudioProcessor::describeKnobChange() const
+{
+    struct { const vc::LevelerSettings& leveler; const vc::CleanupSettings& cleanup; const vc::RestoreSettings& restore; }
+        applied { appliedLeveler, appliedCleanup, appliedRestore };
+    auto old = [&] (const params::Spec& s) -> float
+    {
+        if (&s == &params::target) return applied.leveler.targetLufs;
+        if (&s == &params::range) return applied.leveler.rangeDb;
+        if (&s == &params::speed) return applied.leveler.speedPercent;
+        if (&s == &params::preserve) return applied.leveler.preservePercent;
+        if (&s == &params::breathGain) return applied.cleanup.breathGainDb;
+        if (&s == &params::sibilanceGain) return applied.cleanup.sibilanceGainDb;
+        if (&s == &params::plosiveAmount) return applied.cleanup.plosivePercent;
+        if (&s == &params::clickInWords) return applied.cleanup.clickInWordsPercent;
+        if (&s == &params::clickBetween) return applied.cleanup.clickBetweenPercent;
+        if (&s == &params::outputGain) return applied.cleanup.outputGainDb;
+        if (&s == &params::dereverb) return applied.restore.dereverbPercent;
+        if (&s == &params::isolation) return applied.restore.isolationPercent;
+        return value (s);   // not part of the edit document (SC Offset)
+    };
+    juce::StringArray changed;
+    const params::Spec* only = nullptr;
+    for (const auto* s : params::all)
+        if (! juce::approximatelyEqual (old (*s), value (*s))) { changed.add (s->name); only = s; }
+    if (changed.size() == 1)
+        return juce::String (only->name) + " " + juce::String (juce::roundToInt (value (*only))) + " " + only->unit;
+    return changed.isEmpty() ? juce::String ("Settings") : changed.joinIntoString (", ");
 }
 
 //==============================================================================
@@ -154,6 +258,16 @@ void VocalAudioProcessor::timerCallback()
         return;
 
     // Selection moved to another take: show its settings on the knobs.
+    if (auto* dc = getVocalDocumentController())
+    {
+        const auto revision = dc->getHistoryRevision();
+        if (revision != seenHistoryRevision)
+        {
+            seenHistoryRevision = revision;
+            historyMoved();
+        }
+    }
+
     auto current = getCurrentModel();
     if (current != lastCurrent.lock())
     {
@@ -169,18 +283,29 @@ void VocalAudioProcessor::timerCallback()
     const auto rst = restoreFromParams();
     if (lev == appliedLeveler && cln == appliedCleanup && rst == appliedRestore)
         return;
+    const auto label = pendingEditLabel.isNotEmpty() ? pendingEditLabel : describeKnobChange();
+    // One knob drag (same knobs moving) merges into one undo step; an A/B switch never merges.
+    const auto mergeKey = pendingEditLabel.isNotEmpty() ? 0 : (std::uint64_t) label.upToLastOccurrenceOf (" ", false, false).hashCode64() | 1;
+    pendingEditLabel = {};
     appliedLeveler = lev;
     appliedCleanup = cln;
     appliedRestore = rst;
 
-    for (auto& model : getTargetModels())
+    auto change = [lev, cln, rst] (vc::EditDocument& doc)
     {
-        auto doc = model->getEdits();
         doc.leveler = lev;
         doc.cleanup = cln;
         doc.restore = rst;
-        model->setEdits (doc);
-    }
+    };
+    if (auto* dc = getVocalDocumentController())
+        dc->applyEdit (getTargetModels(), change, label, mergeKey);
+    else
+        for (auto& model : getTargetModels())
+        {
+            auto doc = model->getEdits();
+            change (doc);
+            model->setEdits (doc);
+        }
 }
 
 void VocalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -242,6 +367,8 @@ void VocalAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     auto main = getBusBuffer (buffer, false, 0);
 
     // ARA mode: the playback renderer replaces the input with the processed take.
+    if (auto* renderer = getPlaybackRenderer<PlaybackRenderer>())
+        renderer->setDelta (deltaValue->load (std::memory_order_relaxed) > 0.5f);
     if (processBlockForARA (main, isRealtime(), getPlayHead()))
         return;
 
@@ -307,6 +434,19 @@ juce::AudioProcessorEditor* VocalAudioProcessor::createEditor()
 void VocalAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
+    state.removeChild (state.getChildWithName ("AB"), nullptr);
+    {
+        // A/B slots, keyed by parameter ID (see vc::ABCompare).
+        juce::ValueTree abTree ("AB");
+        abTree.setProperty ("active", ab.active() == vc::ABCompare::Slot::A ? "A" : "B", nullptr);
+        for (auto slot : { vc::ABCompare::Slot::A, vc::ABCompare::Slot::B })
+        {
+            juce::ValueTree t (slot == vc::ABCompare::Slot::A ? "A" : "B");
+            for (const auto& [id, v] : ab.stored (slot)) t.setProperty (juce::Identifier (id), v, nullptr);
+            abTree.appendChild (t, nullptr);
+        }
+        state.appendChild (abTree, nullptr);
+    }
     state.setProperty ("editorWidth", editorWidth, nullptr);
     state.setProperty ("editorHeight", editorHeight, nullptr);
 
@@ -332,6 +472,23 @@ void VocalAudioProcessor::setStateInformation (const void* data, int sizeInBytes
     auto tree = juce::ValueTree::fromXml (*xml);
     editorWidth = tree.getProperty ("editorWidth", editorWidth);
     editorHeight = tree.getProperty ("editorHeight", editorHeight);
+
+    if (auto abTree = tree.getChildWithName ("AB"); abTree.isValid())
+    {
+        for (auto slot : { vc::ABCompare::Slot::A, vc::ABCompare::Slot::B })
+        {
+            vc::ABCompare::Values values;
+            const auto t = abTree.getChildWithName (slot == vc::ABCompare::Slot::A ? "A" : "B");
+            for (int i = 0; i < t.getNumProperties(); ++i)
+            {
+                const auto name = t.getPropertyName (i);
+                values[name.toString().toStdString()] = (float) t.getProperty (name);
+            }
+            ab.setStored (slot, std::move (values));
+        }
+        ab.setActive (abTree.getProperty ("active").toString() == "B" ? vc::ABCompare::Slot::B : vc::ABCompare::Slot::A);
+        tree.removeChild (abTree, nullptr);
+    }
     parameters.replaceState (tree);
 }
 } // namespace vocal

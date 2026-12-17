@@ -23,6 +23,8 @@ std::unique_ptr<RenderedData> renderModification (const SourceData& source,
         return nullptr;
     out->audio = std::make_shared<const vc::AudioBuffer> (std::move (result->audio));
     out->finalGain = std::make_shared<const vc::GainCurve> (std::move (result->finalGain));
+    out->appliedGain = std::make_shared<const vc::render::LinearGain> (vc::render::LinearGain::from (result->finalGain, edits.cleanup.outputGainDb));
+    out->original = source.audio;
     out->automaticGain = std::make_shared<const vc::GainCurve> (std::move (result->automaticGain));
     return out;
 }
