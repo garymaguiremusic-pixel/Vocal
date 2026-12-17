@@ -9,24 +9,25 @@ namespace vocal::params
 struct Spec
 {
     const char* id;
-    const char* name;
+    const char* name;      // full name: host automation lists and tooltips
     float min, max, def;
     const char* unit;
+    const char* label;     // short on-screen label that fits the smallest window
 };
 
 // Leveler
-inline constexpr Spec target        { "target",       "Target",            -40.0f,  0.0f, -18.0f, "LUFS" };
-inline constexpr Spec range         { "range",        "Range",               0.0f, 24.0f,  12.0f, "dB" };
-inline constexpr Spec speed         { "speed",        "Speed",               0.0f,100.0f,  50.0f, "%" };
-inline constexpr Spec preserve      { "preserve",     "Preserve Dynamics",   0.0f,100.0f,  30.0f, "%" };
+inline constexpr Spec target        { "target",       "Target",            -40.0f,  0.0f, -18.0f, "LUFS", "Target" };
+inline constexpr Spec range         { "range",        "Range",               0.0f, 24.0f,  12.0f, "dB", "Range" };
+inline constexpr Spec speed         { "speed",        "Speed",               0.0f,100.0f,  50.0f, "%", "Speed" };
+inline constexpr Spec preserve      { "preserve",     "Preserve Dynamics",   0.0f,100.0f,  30.0f, "%", "Preserve" };
 // Clean-up
-inline constexpr Spec breathGain    { "breathGain",   "Breath Gain",       -40.0f,  0.0f, -10.0f, "dB" };
-inline constexpr Spec sibilanceGain { "sibilanceGain","Sibilance Gain",    -24.0f,  0.0f,  -4.0f, "dB" };
-inline constexpr Spec plosiveAmount { "plosive",      "Plosive Removal",     0.0f,100.0f,  80.0f, "%" };
-inline constexpr Spec clickInWords  { "clickWords",   "De-click (Words)",    0.0f,100.0f,  40.0f, "%" };
-inline constexpr Spec clickBetween  { "clickGaps",    "De-click (Gaps)",     0.0f,100.0f,  70.0f, "%" };
+inline constexpr Spec breathGain    { "breathGain",   "Breath Gain",       -40.0f,  0.0f, -10.0f, "dB", "Breath" };
+inline constexpr Spec sibilanceGain { "sibilanceGain","Sibilance Gain",    -24.0f,  0.0f,  -4.0f, "dB", "Sibilance" };
+inline constexpr Spec plosiveAmount { "plosive",      "Plosive Removal",     0.0f,100.0f,  80.0f, "%", "Plosive" };
+inline constexpr Spec clickInWords  { "clickWords",   "De-click (Words)",    0.0f,100.0f,  40.0f, "%", "Word Click" };
+inline constexpr Spec clickBetween  { "clickGaps",    "De-click (Gaps)",     0.0f,100.0f,  70.0f, "%", "Gap Click" };
 // Output
-inline constexpr Spec outputGain    { "output",       "Output",            -24.0f, 24.0f,   0.0f, "dB" };
+inline constexpr Spec outputGain    { "output",       "Output",            -24.0f, 24.0f,   0.0f, "dB", "Output" };
 
 inline constexpr const char* deltaListen = "delta";
 inline constexpr const char* sidechainOn = "sidechain";

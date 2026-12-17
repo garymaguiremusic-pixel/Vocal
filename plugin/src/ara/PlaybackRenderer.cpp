@@ -8,13 +8,41 @@ void PlaybackRenderer::prepareToPlay (double rate, int maxBlock, int channels,
     sampleRate = rate;
     maximumSamplesPerBlock = maxBlock;
     numChannels = channels;
+    offlineWaitBudgetMs = 60000;   // per prepare: a stuck take can delay a bounce, never hang it
+}
+
+void PlaybackRenderer::waitForRenders (juce::Range<juce::int64> blockRange)
+{
+    while (offlineWaitBudgetMs > 0)
+    {
+        bool ready = true;
+        {
+            const auto lock = processingLock.tryRead();
+            if (! lock.isLocked())
+                ready = false;
+            else
+                for (auto* region : getPlaybackRegions())
+                    if (! blockRange.getIntersectionWith (region->getSampleRange (sampleRate, juce::ARAPlaybackRegion::IncludeHeadAndTail::no)).isEmpty()
+                        && ! region->getAudioModification<VocalAudioModification>()->model->isUpToDate())
+                        ready = false;
+        }   // the lock is released while we sleep, so edit cycles are never blocked
+
+        if (ready)
+            return;
+        juce::Thread::sleep (5);
+        offlineWaitBudgetMs -= 5;
+    }
 }
 
 bool PlaybackRenderer::processBlock (juce::AudioBuffer<float>& buffer,
-                                     juce::AudioProcessor::Realtime,
+                                     juce::AudioProcessor::Realtime realtime,
                                      const juce::AudioPlayHead::PositionInfo& positionInfo) noexcept
 {
     buffer.clear();
+
+    // Offline bounces may block; real-time playback never does.
+    if (realtime == juce::AudioProcessor::Realtime::no && positionInfo.getIsPlaying())
+        waitForRenders (juce::Range<juce::int64>::withStartAndLength (positionInfo.getTimeInSamples().orFallback (0), buffer.getNumSamples()));
 
     const auto lock = processingLock.tryRead();
     if (! lock.isLocked())

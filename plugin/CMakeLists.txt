@@ -40,3 +40,17 @@ target_link_libraries(VocalPlugin
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Development tool: editor screenshot with synthetic data (not shipped).
+# Compiles the plug-in sources directly into a console app.
+option(VOCAL_BUILD_DEV_TOOLS "Build development tools (editor snapshot)" OFF)
+if(VOCAL_BUILD_DEV_TOOLS)
+    juce_add_console_app(EditorSnapshot PRODUCT_NAME "EditorSnapshot")
+    target_sources(EditorSnapshot PRIVATE ${CMAKE_SOURCE_DIR}/tools/editor_snapshot.cpp ${CMAKE_SOURCE_DIR}/tools/ara_library.cpp ${VOCAL_PLUGIN_SOURCES})
+    target_include_directories(EditorSnapshot PRIVATE src)
+    # Same JucePlugin_* configuration as the plug-in itself.
+    target_compile_definitions(EditorSnapshot PRIVATE $<TARGET_PROPERTY:VocalPlugin,COMPILE_DEFINITIONS>)
+    target_link_libraries(EditorSnapshot PRIVATE
+        vocal::core juce::juce_audio_utils juce::juce_dsp juce_ara_sdk
+        juce::juce_recommended_config_flags)
+endif()

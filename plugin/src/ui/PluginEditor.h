@@ -5,6 +5,7 @@
 #include "../PluginProcessor.h"
 #include "LookAndFeel.h"
 #include "StepKnob.h"
+#include "TakeView.h"
 
 namespace vocal
 {
@@ -45,14 +46,27 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    TakeView& getTakeView() noexcept { return takeView; }
+
+    /** Shows or hides the take editor for the current mode (ARA / real-time). */
+    void refreshMode();
+
 private:
+    bool showsTakeView() const { return processor.isARAMode() || takeView.hasPreview(); }
+
     void timerCallback() override;
+
+    void selectTool (TakeView::Tool t);
 
     VocalAudioProcessor& processor;
     VocalLookAndFeel lookAndFeel;
 
+    TakeView takeView;
+    juce::TextButton drawButton { "Draw" }, lockButton { "Lock" }, resetButton { "Reset" }, fitButton { "Fit" };
+    juce::Label statusLabel;
+
     KnobGroup leveler, cleanup, output;
-    juce::Rectangle<int> headerArea, viewArea;
+    juce::Rectangle<int> headerArea, toolbarArea, viewArea;
     bool lastARAMode = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalAudioProcessorEditor)

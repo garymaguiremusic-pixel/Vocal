@@ -7,6 +7,7 @@
 #include "vocalcore/EditDocument.h"
 #include "vocalcore/SnapshotSlot.h"
 #include "vocalcore/analysis/AnalysisEngine.h"
+#include "vocalcore/level/GainCurve.h"
 
 #include <atomic>
 #include <functional>
@@ -23,13 +24,20 @@ struct SourceData
     std::shared_ptr<const vc::AudioBuffer> audio;         // original samples, never modified
     std::shared_ptr<const vc::AnalysisResult> analysis;   // the one shared analysis pass
     std::uint64_t generation = 0;                         // bumps whenever the host changes content
+
+    /** Waveform overview for the editor: min/max of the mono mix per bucket. */
+    static constexpr int peakBucket = 64;
+    std::vector<std::pair<float, float>> peaks;
 };
 
 /** The processed result for one audio modification. Immutable once published. */
 struct RenderedData
 {
     std::shared_ptr<const vc::AudioBuffer> audio;
+    std::shared_ptr<const vc::GainCurve> finalGain;       // what the leveler applied
+    std::shared_ptr<const vc::GainCurve> automaticGain;   // before user overrides
     std::uint64_t sourceGeneration = 0;
+    std::uint64_t renderGeneration = 0;
 };
 
 //==============================================================================
@@ -54,6 +62,9 @@ public:
 
     /** Message thread. Called by modifications to learn when new source data is ready. */
     std::function<void()> onDataChanged;
+
+    /** Any thread. The content generation the source is (or will be) showing. */
+    std::uint64_t wantedContentGeneration() const noexcept { return wantedGeneration.load(); }
 
 private:
     friend class Engine;
@@ -100,6 +111,11 @@ public:
     void requestRender (bool notifyHost = true);
 
     void shutdown();
+    bool isAlive() const noexcept { return ! isShutDown.load(); }
+
+    /** True when the published render matches the latest edits and source
+        content. Safe on the audio thread (used to wait during offline bounces). */
+    bool isUpToDate() const noexcept;
 
     /** Audio thread reads this with SnapshotSlot::Reader. */
     vc::SnapshotSlot<RenderedData> rendered;
@@ -120,6 +136,7 @@ private:
     std::mutex jobMutex;
     std::atomic<std::uint64_t> wantedRender { 0 };
     std::atomic<bool> isShutDown { false };
+    std::atomic<bool> renderPending { false };
 };
 
 //==============================================================================

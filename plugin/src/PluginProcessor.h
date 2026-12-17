@@ -3,15 +3,18 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "Parameters.h"
+#include "ara/Models.h"
 
 namespace vocal
 {
 class VocalAudioProcessor final : public juce::AudioProcessor,
-                                  public juce::AudioProcessorARAExtension
+                                  public juce::AudioProcessorARAExtension,
+                                  private juce::ARAEditorView::Listener,
+                                  private juce::Timer
 {
 public:
     VocalAudioProcessor();
-    ~VocalAudioProcessor() override = default;
+    ~VocalAudioProcessor() override;
 
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -48,7 +51,33 @@ public:
     /** Editor size, saved with the plug-in state. Message thread only. */
     int editorWidth = 1100, editorHeight = 680;
 
+    //==============================================================================
+    // ARA session (message thread only)
+
+    /** Takes the knobs and the editor act on: the host's selection if it has
+        one, otherwise the regions this instance plays. */
+    std::vector<std::shared_ptr<ModificationModel>> getTargetModels();
+
+    /** The take shown in the editor view (first target), or null. */
+    std::shared_ptr<ModificationModel> getCurrentModel();
+
+    /** Applies a change to the current take's edit document (one undo step in M8). */
+    void editCurrent (const std::function<void (vc::EditDocument&)>& change);
+
 private:
+    void didBindToARA() noexcept override;
+    void onNewSelection (const juce::ARAViewSelection&) override;
+    void timerCallback() override;
+
+    vc::LevelerSettings levelerFromParams() const;
+    vc::CleanupSettings cleanupFromParams() const;
+    void loadParamsFrom (const vc::EditDocument&);
+
+    std::vector<std::weak_ptr<ModificationModel>> selectedModels;
+    std::weak_ptr<ModificationModel> lastCurrent;
+    vc::LevelerSettings appliedLeveler;
+    vc::CleanupSettings appliedCleanup;
+
     void processRealtime (juce::AudioBuffer<float>& main);
 
     std::atomic<float>* outputGainDb = nullptr;

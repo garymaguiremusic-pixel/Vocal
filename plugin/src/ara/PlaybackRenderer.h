@@ -23,7 +23,11 @@ public:
     using juce::ARAPlaybackRenderer::processBlock;
 
 private:
+    /** Offline bounce only: wait until regions in this block are rendered. */
+    void waitForRenders (juce::Range<juce::int64> blockRange);
+
     ProcessingLock& processingLock;
+    int offlineWaitBudgetMs = 0;
     double sampleRate = 48000.0;
     int maximumSamplesPerBlock = 0;
     int numChannels = 2;

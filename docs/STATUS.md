@@ -90,3 +90,59 @@ See [PLAN.md](PLAN.md).
 **Limits to keep in mind**
 - The detectors are tuned and verified on synthetic signals. Accuracy on real
   vocals still has to be measured on a labelled test set (PLAN risk 2).
+
+## M3 ARA vocal leveler and editable gain curve: done
+**Built**
+- `core/level` (no JUCE): automatic gain curve from the shared analysis.
+  - Speed picks the granularity: 0–33 levels phrases, 34–66 words,
+    67–100 syllables. It also sets the transition time, from 500 ms down to
+    20 ms.
+  - One gain per segment = move toward Target, keep *Preserve* % of the
+    segment's deviation from the take's median loudness, clamp to ±Range.
+  - Gains are flat within segments. Raised-cosine transitions **end at the
+    next onset**, so there is no lookahead lag.
+  - Only phrase material is ever boosted. Breaths, sibilants, plosives,
+    noise-floor hops, gaps and stray clicks are never boosted; cuts still
+    apply. The boost fades out over 10 ms on the voice side.
+- Gain edits as pure functions on the edit document, so they are undoable in
+  M8:
+  - **Draw** paints dB along the mouse path.
+  - **Lock** freezes the current curve over a span. It survives setting
+    changes.
+  - **Reset** returns a span to automatic.
+  - Overrides never overlap and meet the automatic curve with 20 ms
+    crossfades.
+- `core/render`: the take renderer applies the final curve with per-sample
+  interpolated gain, which keeps it click-free. The original is never
+  modified. Overrides are saved in the ARA archive.
+- Plug-in:
+  - **ARA targets:** the knobs and editor act on the host's selected regions,
+    or on this instance's regions when nothing is selected.
+  - **Knob sync:** two-way sync between the knobs and the selected take's
+    edit document. Selecting another take loads its settings.
+  - **Offline bounce:** the renderer waits for renders to finish, with the
+    edit lock released between polls and a bounded budget.
+  - **Take view:** waveform (original plus a levelled overlay), phrase bands,
+    event markers, the automatic and final curves, shaded drawn and locked
+    spans, and the Draw, Lock, Reset and Fit tools. Wheel scrolls;
+    Ctrl+wheel zooms.
+- Dev tool `EditorSnapshot` (`-DVOCAL_BUILD_DEV_TOOLS=ON`) renders the
+  editor with a synthetic take to a PNG. CI uploads screenshots at 1200×720
+  and 800×500.
+
+**Tested** (28 test cases, 423 assertions)
+- **Target:** after levelling, both phrases of the reference take (originally
+  9 LU apart) re-measure within ±1 LU of the target.
+- **Preserve:** 50 % keeps half the original contrast (±1 LU); 100 % keeps
+  all of it (±0.5 LU).
+- **Range:** gain is clamped to ±Range in both directions.
+- **No boosting non-voice:** checked at speeds 0, 50 and 100 for breaths,
+  sibilants, the plosive, the between-phrase gap, a loud click between
+  phrases and trailing room noise. The click case was a real bug found from
+  the editor screenshot; it now has a regression test.
+- **No lag:** gain at a phrase onset is within 1 dB of its in-phrase value.
+- **Click-free:** a 24 dB swing within one 5 ms hop changes gain by less than
+  2 % per sample.
+- **Edits:** draw, overlapping draws (splitting older strokes), lock
+  surviving a target change, reset, and override serialisation.
+- pluginval at strictness 10 and the ARA SDK test host (all 11 suites): pass.

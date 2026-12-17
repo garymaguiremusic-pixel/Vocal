@@ -156,6 +156,16 @@ void SourceModel::runLoadJob (std::uint64_t generation)
         engine.analysis().getCache().invalidateContent (previousHash);
 
     auto data = std::make_shared<SourceData>();
+    {
+        const auto mono = buffer->mixToMono();
+        data->peaks.reserve (mono.size() / SourceData::peakBucket + 1);
+        for (std::size_t i = 0; i < mono.size(); i += SourceData::peakBucket)
+        {
+            const auto end = std::min (mono.size(), i + SourceData::peakBucket);
+            const auto [lo, hi] = std::minmax_element (mono.begin() + (std::ptrdiff_t) i, mono.begin() + (std::ptrdiff_t) end);
+            data->peaks.emplace_back (*lo, *hi);
+        }
+    }
     data->audio = std::move (buffer);
     data->analysis = analysis;
     data->generation = generation;
@@ -210,6 +220,7 @@ void ModificationModel::requestRender (bool notifyHost)
     if (isShutDown.load())
         return;
 
+    renderPending.store (true);
     const auto gen = wantedRender.fetch_add (1) + 1;
     engine.run ([weak = weak_from_this(), gen, notifyHost]
     {
@@ -236,16 +247,26 @@ void ModificationModel::runRenderJob (std::uint64_t gen, bool notifyHost)
     if (sourceData == nullptr || sourceData->audio == nullptr)
         return;   // rendered again when the source finishes loading
 
-    auto out = std::make_unique<RenderedData>();
-    out->audio = renderModification (*sourceData, getEdits(), [this, gen] { return isShutDown.load() || wantedRender.load() != gen; });
+    auto out = renderModification (*sourceData, getEdits(), [this, gen] { return isShutDown.load() || wantedRender.load() != gen; });
+    if (out == nullptr)
+        return;   // cancelled or superseded
+
     out->sourceGeneration = sourceData->generation;
-
-    if (out->audio == nullptr)
-        return;   // cancelled
-
+    out->renderGeneration = gen;
     rendered.publish (std::move (out));
 
+    if (wantedRender.load() == gen)
+        renderPending.store (false);
+
     callOnMessageThread (shared_from_this(), [notifyHost] (ModificationModel& self) { self.didFinishRender (notifyHost); });
+}
+
+bool ModificationModel::isUpToDate() const noexcept
+{
+    if (renderPending.load())
+        return false;
+    vc::SnapshotSlot<RenderedData>::Reader r (rendered);
+    return r && r->audio != nullptr && r->sourceGeneration == source->wantedContentGeneration();
 }
 
 void ModificationModel::didFinishRender (bool notifyHost)

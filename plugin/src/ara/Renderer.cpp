@@ -1,21 +1,24 @@
 #include "Renderer.h"
 
-#include <cmath>
+#include "vocalcore/render/TakeRenderer.h"
 
 namespace vocal
 {
-std::shared_ptr<const vc::AudioBuffer> renderModification (const SourceData& source,
-                                                           const vc::EditDocument& edits,
-                                                           const std::function<bool()>& shouldCancel)
+std::unique_ptr<RenderedData> renderModification (const SourceData& source,
+                                                  const vc::EditDocument& edits,
+                                                  const std::function<bool()>& shouldCancel)
 {
-    auto out = std::make_shared<vc::AudioBuffer> (*source.audio);   // originals are never touched
+    if (source.audio == nullptr || source.analysis == nullptr)
+        return nullptr;
 
-    const float gain = std::pow (10.0f, edits.cleanup.outputGainDb / 20.0f);
-    for (auto& ch : out->channels)
-    {
-        if (shouldCancel()) return nullptr;
-        for (auto& s : ch) s *= gain;
-    }
+    auto result = vc::render::renderTake (*source.audio, *source.analysis, edits, shouldCancel);
+    if (! result)
+        return nullptr;
+
+    auto out = std::make_unique<RenderedData>();
+    out->audio = std::make_shared<const vc::AudioBuffer> (std::move (result->audio));
+    out->finalGain = std::make_shared<const vc::GainCurve> (std::move (result->finalGain));
+    out->automaticGain = std::make_shared<const vc::GainCurve> (std::move (result->automaticGain));
     return out;
 }
 } // namespace vocal

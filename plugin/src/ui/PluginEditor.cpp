@@ -5,13 +5,13 @@ namespace vocal
 ParamKnob::ParamKnob (juce::AudioProcessorValueTreeState& state, const params::Spec& spec)
     : attachment (state, spec.id, knob)
 {
-    label.setText (spec.name, juce::dontSendNotification);
+    label.setText (spec.label, juce::dontSendNotification);
+    label.setMinimumHorizontalScale (0.8f);
     label.setJustificationType (juce::Justification::centred);
     label.setColour (juce::Label::textColourId, colours::dimText);
     addAndMakeVisible (label);
 
     knob.setDoubleClickReturnValue (true, spec.def);
-    knob.setTextValueSuffix (juce::String (" ") + spec.unit);
     knob.setNumDecimalPlacesToDisplay (0);
     knob.setTooltip (juce::String (spec.name) + " (mouse wheel: 1 " + spec.unit + " per step, double-click: reset)");
     addAndMakeVisible (knob);
@@ -57,12 +57,41 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     : AudioProcessorEditor (&p),
       AudioProcessorEditorARAExtension (&p),
       processor (p),
+      takeView (p),
       leveler ("Leveler", p.parameters, { &params::target, &params::range, &params::speed, &params::preserve }),
       cleanup ("Clean-up", p.parameters, { &params::breathGain, &params::sibilanceGain, &params::plosiveAmount,
                                            &params::clickInWords, &params::clickBetween }),
       output ("Output", p.parameters, { &params::outputGain })
 {
     setLookAndFeel (&lookAndFeel);
+
+    addAndMakeVisible (takeView);
+    for (auto* b : { &drawButton, &lockButton, &resetButton })
+    {
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (1001);
+        b->setColour (juce::TextButton::buttonOnColourId, colours::accent.darker (0.3f));
+        b->setColour (juce::TextButton::buttonColourId, colours::panel.brighter (0.08f));
+        addAndMakeVisible (*b);
+    }
+    drawButton.setTooltip ("Draw gain: drag on the take (height = dB)");
+    lockButton.setTooltip ("Lock: drag across a span to freeze its current gain");
+    resetButton.setTooltip ("Reset: drag across a span to return it to automatic levelling");
+    drawButton.onClick  = [this] { selectTool (TakeView::Tool::Draw); };
+    lockButton.onClick  = [this] { selectTool (TakeView::Tool::Lock); };
+    resetButton.onClick = [this] { selectTool (TakeView::Tool::Reset); };
+    drawButton.setToggleState (true, juce::dontSendNotification);
+
+    fitButton.setTooltip ("Zoom to fit (or double-click the take)");
+    fitButton.onClick = [this] { takeView.zoomToFit(); };
+    fitButton.setColour (juce::TextButton::buttonColourId, colours::panel.brighter (0.08f));
+    addAndMakeVisible (fitButton);
+
+    statusLabel.setColour (juce::Label::textColourId, colours::dimText);
+    statusLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (statusLabel);
+    takeView.onStatusChanged = [this] { statusLabel.setText (takeView.getStatusText(), juce::dontSendNotification); };
+
     addAndMakeVisible (leveler);
     addAndMakeVisible (cleanup);
     addAndMakeVisible (output);
@@ -71,7 +100,8 @@ VocalAudioProcessorEditor::VocalAudioProcessorEditor (VocalAudioProcessor& p)
     setResizeLimits (800, 500, 3840, 2160);
     setSize (p.editorWidth, p.editorHeight);
 
-    lastARAMode = p.isARAMode();
+    lastARAMode = ! p.isARAMode();   // forces the first timer tick to lay out visibility
+    timerCallback();
     startTimerHz (4);
 }
 
@@ -89,20 +119,26 @@ void VocalAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     g.drawText (JucePlugin_Name, h, juce::Justification::centredLeft);
 
-    const bool ara = processor.isARAMode();
+    const bool ara = showsTakeView();
     g.setFont (juce::FontOptions (13.0f));
     g.setColour (ara ? colours::accent : colours::warning);
     g.drawText (ara ? "ARA MODE - whole-take analysis" : "REAL-TIME MODE", h, juce::Justification::centred);
     g.setColour (colours::dimText);
     g.drawText ("v" VOCAL_VERSION_STRING, h, juce::Justification::centredRight);
 
-    // Waveform / spectrogram view area (filled in by M3/M5).
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (viewArea.toFloat(), 6.0f);
-    g.setColour (colours::dimText);
-    g.drawText (ara ? "Take view: analysis and gain curve appear here"
-                    : "Real-time mode: insert on a vocal track. Use ARA for the editor view.",
-                viewArea, juce::Justification::centred);
+    if (! ara)
+    {
+        g.setColour (colours::panel);
+        g.fillRoundedRectangle (viewArea.toFloat(), 6.0f);
+        g.setColour (colours::dimText);
+        g.drawText ("Real-time mode: insert on a vocal track. Open the plug-in through ARA for the take editor.",
+                    viewArea, juce::Justification::centred);
+    }
+}
+
+void VocalAudioProcessorEditor::selectTool (TakeView::Tool t)
+{
+    takeView.setTool (t);
 }
 
 void VocalAudioProcessorEditor::resized()
@@ -114,7 +150,18 @@ void VocalAudioProcessorEditor::resized()
 
     auto knobs = r.removeFromBottom (juce::jlimit (150, 260, getHeight() / 3));
     r.removeFromBottom (10);
+
+    toolbarArea = r.removeFromTop (30);
+    r.removeFromTop (6);
     viewArea = r;
+
+    auto tb = toolbarArea;
+    for (auto* b : { &drawButton, &lockButton, &resetButton })
+        b->setBounds (tb.removeFromLeft (64).reduced (2, 2));
+    tb.removeFromLeft (10);
+    fitButton.setBounds (tb.removeFromLeft (48).reduced (2, 2));
+    statusLabel.setBounds (tb);
+    takeView.setBounds (viewArea);
 
     const int total = leveler.numKnobs() + cleanup.numKnobs() + output.numKnobs();
     const int unit = (knobs.getWidth() - 20) / total;
@@ -130,9 +177,19 @@ void VocalAudioProcessorEditor::resized()
 
 void VocalAudioProcessorEditor::timerCallback()
 {
-    if (processor.isARAMode() != lastARAMode)
+    refreshMode();
+}
+
+void VocalAudioProcessorEditor::refreshMode()
+{
+    const bool ara = showsTakeView();
+    for (juce::Component* c : { (juce::Component*) &takeView, (juce::Component*) &drawButton, (juce::Component*) &lockButton,
+                                (juce::Component*) &resetButton, (juce::Component*) &fitButton })
+        c->setVisible (ara);
+
+    if (ara != lastARAMode)
     {
-        lastARAMode = processor.isARAMode();
+        lastARAMode = ara;
         repaint();
     }
 }

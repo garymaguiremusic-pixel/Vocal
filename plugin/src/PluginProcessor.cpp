@@ -18,6 +18,134 @@ VocalAudioProcessor::VocalAudioProcessor()
       parameters (*this, nullptr, "VocalParams", params::createLayout())
 {
     outputGainDb = parameters.getRawParameterValue (params::outputGain.id);
+    startTimerHz (15);   // syncs knobs <-> the current take's edit document in ARA mode
+}
+
+VocalAudioProcessor::~VocalAudioProcessor()
+{
+    stopTimer();
+    if (auto* view = getEditorView())
+        view->removeListener (this);
+}
+
+//==============================================================================
+void VocalAudioProcessor::didBindToARA() noexcept
+{
+    AudioProcessorARAExtension::didBindToARA();
+    if (auto* view = getEditorView())
+        view->addListener (this);
+}
+
+void VocalAudioProcessor::onNewSelection (const juce::ARAViewSelection& selection)
+{
+    selectedModels.clear();
+    for (auto* region : selection.getEffectivePlaybackRegions<juce::ARAPlaybackRegion>())
+        if (auto* mod = dynamic_cast<VocalAudioModification*> (region->getAudioModification()))
+            selectedModels.push_back (mod->model);
+}
+
+std::vector<std::shared_ptr<ModificationModel>> VocalAudioProcessor::getTargetModels()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    std::vector<std::shared_ptr<ModificationModel>> out;
+    auto add = [&out] (std::shared_ptr<ModificationModel> m)
+    {
+        if (m != nullptr && m->isAlive() && std::find (out.begin(), out.end(), m) == out.end())
+            out.push_back (std::move (m));
+    };
+
+    for (const auto& w : selectedModels)
+        add (w.lock());
+
+    if (out.empty())
+        if (auto* renderer = getPlaybackRenderer())
+            for (auto* region : renderer->getPlaybackRegions())
+                if (auto* mod = dynamic_cast<VocalAudioModification*> (region->getAudioModification()))
+                    add (mod->model);
+    return out;
+}
+
+std::shared_ptr<ModificationModel> VocalAudioProcessor::getCurrentModel()
+{
+    auto targets = getTargetModels();
+    return targets.empty() ? nullptr : targets.front();
+}
+
+void VocalAudioProcessor::editCurrent (const std::function<void (vc::EditDocument&)>& change)
+{
+    if (auto model = getCurrentModel())
+    {
+        auto doc = model->getEdits();
+        change (doc);
+        model->setEdits (doc);
+    }
+}
+
+//==============================================================================
+vc::LevelerSettings VocalAudioProcessor::levelerFromParams() const
+{
+    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    return { v (params::target), v (params::range), v (params::speed), v (params::preserve), true };
+}
+
+vc::CleanupSettings VocalAudioProcessor::cleanupFromParams() const
+{
+    auto v = [this] (const params::Spec& s) { return parameters.getRawParameterValue (s.id)->load(); };
+    return { v (params::breathGain), v (params::sibilanceGain), v (params::plosiveAmount),
+             v (params::clickInWords), v (params::clickBetween), v (params::outputGain) };
+}
+
+void VocalAudioProcessor::loadParamsFrom (const vc::EditDocument& doc)
+{
+    auto set = [this] (const params::Spec& s, float value)
+    {
+        if (auto* p = parameters.getParameter (s.id))
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+    };
+    set (params::target, doc.leveler.targetLufs);
+    set (params::range, doc.leveler.rangeDb);
+    set (params::speed, doc.leveler.speedPercent);
+    set (params::preserve, doc.leveler.preservePercent);
+    set (params::breathGain, doc.cleanup.breathGainDb);
+    set (params::sibilanceGain, doc.cleanup.sibilanceGainDb);
+    set (params::plosiveAmount, doc.cleanup.plosivePercent);
+    set (params::clickInWords, doc.cleanup.clickInWordsPercent);
+    set (params::clickBetween, doc.cleanup.clickBetweenPercent);
+    set (params::outputGain, doc.cleanup.outputGainDb);
+    appliedLeveler = doc.leveler;
+    appliedCleanup = doc.cleanup;
+}
+
+void VocalAudioProcessor::timerCallback()
+{
+    if (! isBoundToARA())
+        return;
+
+    // Selection moved to another take: show its settings on the knobs.
+    auto current = getCurrentModel();
+    if (current != lastCurrent.lock())
+    {
+        lastCurrent = current;
+        if (current != nullptr)
+            loadParamsFrom (current->getEdits());
+        return;
+    }
+
+    // Knobs moved: write the new settings into every target take.
+    const auto lev = levelerFromParams();
+    const auto cln = cleanupFromParams();
+    if (lev == appliedLeveler && cln == appliedCleanup)
+        return;
+    appliedLeveler = lev;
+    appliedCleanup = cln;
+
+    for (auto& model : getTargetModels())
+    {
+        auto doc = model->getEdits();
+        doc.leveler = lev;
+        doc.cleanup = cln;
+        model->setEdits (doc);
+    }
 }
 
 void VocalAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
